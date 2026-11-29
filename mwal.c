@@ -43,7 +43,15 @@
 
 #include "mwal.h"
 
-int main()
+#define MWAL_META_SIZE 1024
+
+typedef struct mwal_meta_t
+{
+    size_t log_start_offset;
+    size_t log_end_offset;
+    size_t log_file_pos;
+    uint64_t cksm;
+} mwal_meta_t;
 {
 	printf("Hello CMake.\n");
 	return 0;
