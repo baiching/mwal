@@ -48,6 +48,12 @@ typedef struct _stat64 mwal_stat_t;
 #define mwal_sys_strdup     _strdup
 #define mwal_sys_fdatasync  _commit
 
+static inline int mwal_sys_open(const char* path, int oflag, int pmode) {
+    int fd = -1;
+    errno_t err = _sopen_s(&fd, path, oflag, _SH_DENYNO, pmode);
+    return (err == 0) ? fd : -1;
+}
+
 static inline int mwal_ftruncate(int fd, uint64_t size) {
     return (_chsize_s(fd, (__int64)size) == 0) ? 0 : -1;
 }
