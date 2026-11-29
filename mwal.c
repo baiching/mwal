@@ -65,6 +65,16 @@ static inline void* mwal_mmap_rw(int fd, size_t len) {
     CloseHandle(hMap); /* Safe on Windows: the mapped view holds its own reference */
     return ptr;
 }
+
+static inline int mwal_msync(void* addr, size_t len) {
+    if (!FlushViewOfFile(addr, len)) return -1;
+    return 0;
+}
+
+static inline int mwal_munmap(void* addr, size_t len) {
+    (void)len;
+    return UnmapViewOfFile(addr) ? 0 : -1;
+}
 #else
 /* POSIX headers (Linux, macOS, BSD) */
 #include <sys/mman.h> /* mmap, munmap, msync */
