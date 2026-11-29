@@ -3,12 +3,14 @@
 #include <errno.h>
 #include <stddef.h>
 #include <string.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <time.h>
 
 #if defined(_WIN32)
-/* Windows headers */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -16,6 +18,7 @@
 #include <windows.h>
 #include <io.h>
 #include <direct.h>
+#include <share.h> /* Provides _SH_DENYNO */
 
 /* Flags & Permissions */
 #define MWAL_O_RDONLY   (_O_RDONLY | _O_BINARY)
@@ -25,9 +28,6 @@
 #define MWAL_O_TRUNC    (_O_TRUNC  | _O_BINARY)
 #define MWAL_O_APPEND   (_O_APPEND | _O_BINARY)
 #define MWAL_PERM_RW    (_S_IREAD  | _S_IWRITE)
-
-/* Always include _O_BINARY on Windows so \n isn't translated to \r\n in WAL logs! */
-#define MWAL_O_BINARY _O_BINARY
 
 #ifndef S_ISDIR
 #define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
@@ -152,6 +152,7 @@ static inline void* mwal_mmap_ro(int fd, size_t len) {
 
 #define MWAL_META_SIZE 1024
 
+
 typedef struct mwal_meta_t
 {
     size_t log_start_offset;
@@ -222,7 +223,7 @@ static int open_wal_logfile(mwal_t* wal)
     }
 
     int mode = MWAL_O_CREAT | MWAL_O_RDWR, permission = MWAL_PERM_RW; /* Configure flags to create/open the file for binary read/write with owner permissions. */
-    int fd = mwal_open(file_path, mode, permission);     /* Open the file descriptor via the cross-platform wrapper. */
+    int fd = mwal_sys_open(file_path, mode, permission);     /* Open the file descriptor via the cross-platform wrapper. */
     free(file_path);     /* Release the path buffer immediately since the OS now holds the open handle. */
 
     /* Return an error if the file could not be opened or created on disk. */
@@ -236,7 +237,7 @@ static int open_wal_logfile(mwal_t* wal)
     memset(&file_st, 0, sizeof(file_st));
 
     /* Query the current on-disk size of the log file. */
-    mwal_fstat(fd, &file_st);
+    mwal_sys_fstat(fd, &file_st);
 
     /* Pre-allocate the file up to max_file_size if it is smaller than expected. */
     if ((uint64_t)file_st.st_size < wal->options.max_file_size)
@@ -244,16 +245,17 @@ static int open_wal_logfile(mwal_t* wal)
         /* Extend the file size on disk; close and fail if disk space allocation fails. */
         if (mwal_ftruncate(fd, wal->options.max_file_size) < 0)
         {
-            mwal_close(fd);
+            mwal_sys_close(fd);
             return MWAL_ERR_LOG_OPEN_FAIL;
         }
     }
 
     /* Seek the file cursor to the last persisted write offset stored in metadata. */
-    mwal_lseek(fd, wal->meta->log_file_pos, SEEK_SET);
+    mwal_sys_lseek(fd, wal->meta->log_file_pos, SEEK_SET);
     wal->fd = fd;     /* Store the ready-to-use file descriptor on the WAL handle. */
     return 0;
 }
+
 int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
 {
     if(dir == NULL || options == NULL || wal == NULL)
@@ -332,7 +334,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         free(wal_log->dir);
         free(wal_log);
         return MWAL_ERR_META_OPEN_FAIL;
-}
+    }
 
     wal_log->meta = meta;
     wal_log->options = *options;
@@ -364,6 +366,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     *wal = wal_log;
     return 0;
 }
+
 void* mwal_user_meta(mwal_t* wal)
 {
     if (wal ==NULL || wal->meta == NULL || wal->options.user_meta_size == 0)
@@ -373,6 +376,7 @@ void* mwal_user_meta(mwal_t* wal)
     char* meta = (char*)wal->meta;
     return meta + MWAL_META_SIZE;
 }
+
 int mwal_append(mwal_t* wal, const void* log, size_t loglen)
 {
     if (wal == NULL || wal->meta == NULL || (log == NULL && loglen > 0))
@@ -495,7 +499,7 @@ int mwal_sync_meta(mwal_t* wal)
 
     return 0;
 }
-    
+
 int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfunc func, void* data)
 {
     if (wal == NULL || wal->meta == NULL || func == NULL)
@@ -629,7 +633,7 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
     }
     return 0;
 }
-    
+
 int mwal_clear_replay_cache(mwal_t* wal)
 {
     if (wal == NULL)
@@ -669,7 +673,7 @@ int mwal_reset(mwal_t* wal, size_t offset, uint64_t cksm)
     {
         mwal_sys_lseek(wal->fd, wal->meta->log_file_pos, SEEK_SET);
     }
-    
+
     return 0;
 }
 
@@ -738,7 +742,7 @@ int mwal_dump_ring_cache(mwal_t* wal, const char* file)
         int written = mwal_sys_write(fd, p, chunk);
 
         if (written <= 0)
-{
+        {
             mwal_sys_close(fd);
             return -1;
         }
@@ -748,5 +752,5 @@ int mwal_dump_ring_cache(mwal_t* wal, const char* file)
     }
     //write(fd, wal->ring_cache, wal->options.ring_cache_size);
     mwal_sys_close(fd);
-	return 0;
+    return 0;
 }
