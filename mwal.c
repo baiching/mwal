@@ -75,12 +75,48 @@ static inline int mwal_munmap(void* addr, size_t len) {
     (void)len;
     return UnmapViewOfFile(addr) ? 0 : -1;
 }
+
 #else
 /* POSIX headers (Linux, macOS, BSD) */
-#include <sys/mman.h> /* mmap, munmap, msync */
-#include <unistd.h>   /* read, write, close, fsync, ftruncate, pread, pwrite */
+#include <sys/mman.h>
+#include <unistd.h>
 
-#define MWAL_O_BINARY 0
+/* Flags & Permissions */
+#define MWAL_O_RDONLY   O_RDONLY
+#define MWAL_O_WRONLY   O_WRONLY
+#define MWAL_O_RDWR     O_RDWR
+#define MWAL_O_CREAT    O_CREAT
+#define MWAL_O_TRUNC    O_TRUNC
+#define MWAL_O_APPEND   O_APPEND
+#define MWAL_PERM_RW    (S_IRUSR | S_IWUSR)
+
+/* Types & File Operations */
+typedef struct stat mwal_stat_t;
+
+#define mwal_open       open
+#define mwal_close      close
+#define mwal_read       read
+#define mwal_write      write
+#define mwal_stat       stat
+#define mwal_fstat      fstat
+#define mwal_lseek      lseek
+#define mwal_fsync      fsync
+#define mwal_mkdir(p)   mkdir((p), 0755)
+#define mwal_ftruncate  ftruncate
+
+/* Memory-Mapped File Helpers */
+static inline void* mwal_mmap_rw(int fd, size_t len) {
+    void* ptr = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    return (ptr == MAP_FAILED) ? NULL : ptr;
+}
+
+static inline int mwal_msync(void* addr, size_t len) {
+    return msync(addr, len, MS_SYNC);
+}
+
+static inline int mwal_munmap(void* addr, size_t len) {
+    return munmap(addr, len);
+}
 #endif
 
 #include "mwal.h"
