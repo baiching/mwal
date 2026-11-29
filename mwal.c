@@ -467,6 +467,44 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
     }
     return 0;
 }
+
+int mwal_sync(mwal_t* wal)
+{
+    if (wal == NULL || wal->fd < 0)
+    {
+        return MWAL_ERR_INVALID_ARG;
+    }
+
+    if (mwal_sys_fdatasync(wal->fd) < 0) {
+        return -1;
+    }
+    
+    return 0;
+}
+
+int mwal_sync_meta(mwal_t* wal)
+{
+    if (wal == NULL || wal->meta == NULL)
+    {
+        return MWAL_ERR_INVALID_ARG;
+    }
+    
+    if (mwal_msync(wal->meta, wal->options.user_meta_size + MWAL_META_SIZE) < 0) {
+        return -1;
+    }
+
+    return 0;
+}
+    
+    return 0;
+}
+    
+    return 0;
+}
+    }
+    
+    return 0;
+}
 }
 }
 }
