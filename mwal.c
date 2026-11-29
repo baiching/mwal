@@ -644,6 +644,30 @@ int mwal_clear_replay_cache(mwal_t* wal)
     }
     return 0;
 }
+
+int mwal_reset(mwal_t* wal, size_t offset, uint64_t cksm)
+{
+    if (wal == NULL || wal->meta == NULL)
+    {
+        return MWAL_ERR_INVALID_ARG;
+    }
+
+    mwal_clear_replay_cache(wal);
+
+    wal->meta->log_start_offset = offset;
+    wal->meta->log_end_offset = offset;
+    wal->meta->log_file_pos = 0;
+    wal->meta->cksm = cksm;
+
+    if (wal->ring_cache != NULL)
+    {
+        wal->ring_cache_start_offset = offset;
+        wal->ring_cache_idx = 0;
+    }
+
+    if (wal->fd != -1)
+    {
+        mwal_sys_lseek(wal->fd, wal->meta->log_file_pos, SEEK_SET);
     }
     
     return 0;
