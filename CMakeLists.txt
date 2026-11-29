@@ -9,13 +9,20 @@ if (POLICY CMP0141)
   set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<IF:$<AND:$<C_COMPILER_ID:MSVC>,$<CXX_COMPILER_ID:MSVC>>,$<$<CONFIG:Debug,RelWithDebInfo>:EditAndContinue>,$<$<CONFIG:Debug,RelWithDebInfo>:ProgramDatabase>>")
 endif()
 
-project ("mwal")
+project ("mwal" LANGUAGES C)
 
 # Add source to this project's executable.
 add_executable (mwal "mwal.c" "mwal.h")
 
+# Let CMake handle the C standard for compilers that support it.
+set_target_properties(mwal PROPERTIES
+  C_STANDARD 11
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS OFF
+)
+
 if (CMAKE_VERSION VERSION_GREATER 3.12)
-  set_property(TARGET mwal PROPERTY CXX_STANDARD 20)
+  set_property(TARGET mwal PROPERTY C 11)
 endif()
 
 # TODO: Add tests and install targets if needed.
