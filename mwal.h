@@ -10,7 +10,7 @@ typedef struct mwal_options_t mwal_options_t;
  */
 typedef struct mwal_t mwal_t;
 
-#define MWAL_ERR_MALLOC_FAIL		-100
+#define MWAL_ERR_CALLOC_FAIL		-100
 #define MWAL_ERR_META_OPEN_FAIL		-101
 #define MWAL_ERR_LOG_OPEN_FAIL		-102
 #define MWAL_ERR_MISMATCH_LOG_SIZE  -103
