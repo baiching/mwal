@@ -83,6 +83,20 @@ static inline int mwal_munmap(void* addr, size_t len) {
     return UnmapViewOfFile(addr) ? 0 : -1;
 }
 
+static inline void* mwal_mmap_ro(int fd, size_t len) {
+    HANDLE hFile = (HANDLE)_get_osfhandle(fd);
+    if (hFile == INVALID_HANDLE_VALUE) return NULL;
+
+    DWORD high = (DWORD)((uint64_t)len >> 32);
+    DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);
+    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, high, low, NULL);
+    if (hMap == NULL) return NULL;
+
+    void* ptr = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, len);
+    CloseHandle(hMap);
+    return ptr;
+}
+
 #else
 /* POSIX headers (Linux, macOS, BSD) */
 #include <sys/mman.h>
