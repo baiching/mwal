@@ -254,6 +254,115 @@ static int open_wal_logfile(mwal_t* wal)
     wal->fd = fd;     /* Store the ready-to-use file descriptor on the WAL handle. */
     return 0;
 }
+int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
+{
+    if(dir == NULL || options == NULL || wal == NULL)
+    {
+        return MWAL_ERR_INVALID_ARG; /* Replace with your actual invalid-arg error code */
+    }
+
+    mwal_t* wal_log = calloc(1, sizeof(mwal_t));
+
+    if (wal_log == NULL)
+    {
+        return MWAL_ERR_CALLOC_FAIL;
+    }
+    wal_log->fd = -1;
+
+    wal_log->dir = mwal_sys_strdup(dir);
+
+    if (wal_log->dir == NULL)
+    {
+        free(wal_log);
+        return MWAL_ERR_CALLOC_FAIL;
+    }
+
+    /*
+     * open/create meta file
+     */
+    size_t len = strlen(dir) + 1024;
+    char *meta_path = calloc(len, sizeof(char));
+
+    if (meta_path == NULL)
+    {
+        free(wal_log->dir);
+        free(wal_log);
+        return MWAL_ERR_CALLOC_FAIL;
+    }
+
+    if (options->log_prefix != NULL)
+    {
+        sprintf(meta_path, "%s/%s.mwal.meta", dir, options->log_prefix);
+    }
+    else
+    {
+        sprintf(meta_path, "%s/mwal.meta", dir);
+    }
+
+    int mode = MWAL_O_RDWR, permission = MWAL_PERM_RW;
+    //int mmap_mode = PROT_READ | PROT_WRITE;
+    if (options->create_ifNotExist)
+    {
+        mode |= MWAL_O_CREAT;
+    }
+
+    int meta_fd = mwal_sys_open(meta_path, mode, permission);
+    free(meta_path);
+
+    if (meta_fd < 0)
+    {
+        free(wal_log->dir);
+        free(wal_log);
+        return MWAL_ERR_META_OPEN_FAIL;
+    }
+
+    if (mwal_ftruncate(meta_fd, options->user_meta_size + MWAL_META_SIZE) < 0)
+    {
+        mwal_sys_close(meta_fd);
+        free(wal_log->dir);
+        free(wal_log);
+        return MWAL_ERR_META_OPEN_FAIL;
+    }
+
+    mwal_meta_t* meta = (mwal_meta_t*)mwal_mmap_rw(meta_fd, options->user_meta_size + MWAL_META_SIZE);
+    mwal_sys_close(meta_fd);
+
+    if (meta == NULL)
+    {
+        free(wal_log->dir);
+        free(wal_log);
+        return MWAL_ERR_META_OPEN_FAIL;
+}
+
+    wal_log->meta = meta;
+    wal_log->options = *options;
+
+    int err = open_wal_logfile(wal_log);
+
+    if (err != 0)
+    {
+        mwal_munmap(wal_log->meta, options->user_meta_size + MWAL_META_SIZE);
+        free(wal_log->dir);
+        free(wal_log);
+        return err;
+    }
+
+    if (options->ring_cache_size > 0)
+    {
+        wal_log->ring_cache = calloc(options->ring_cache_size, sizeof(char));
+        if (NULL == wal_log->ring_cache)
+        {
+            mwal_sys_close(wal_log->fd);
+            mwal_munmap(wal_log->meta, options->user_meta_size + MWAL_META_SIZE);
+            free(wal_log->dir);
+            free(wal_log);
+            return MWAL_ERR_CALLOC_FAIL;
+        }
+        wal_log->ring_cache_idx = 0;
+        wal_log->ring_cache_start_offset = meta->log_end_offset;
+    }
+    *wal = wal_log;
+    return 0;
 }
 }
 }
