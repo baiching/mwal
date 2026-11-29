@@ -364,6 +364,15 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     *wal = wal_log;
     return 0;
 }
+void* mwal_user_meta(mwal_t* wal)
+{
+    if (wal ==NULL || wal->meta == NULL || wal->options.user_meta_size == 0)
+    {
+        return NULL;
+    }
+    char* meta = (char*)wal->meta;
+    return meta + MWAL_META_SIZE;
+}
 }
 }
 }
