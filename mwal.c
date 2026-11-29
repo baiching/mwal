@@ -165,6 +165,68 @@ void mwal_options_destroy(mwal_options_t* options)
         return; /* if option is NULL */
     }
 }
+
+static int open_wal_logfile(mwal_t* wal)
+{
+    if (wal->fd > 0) /* Skip opening if a valid file descriptor is already active. */
+    {
+        return 0;
+    }
+    
+    size_t len = strlen(wal->dir) + 1024; /* Calculate enough buffer space for the directory path, prefix and filename. */
+
+    char *file_path = calloc(len, sizeof(char)); /* Allocate zero-initialized heap memory for the full file path string. */
+     
+    if (file_path == NULL) /* Bail out cleanly if the system ran out of memory. */
+    {
+        return MWAL_ERR_CALLOC_FAIL;
+    }
+    
+    if (wal->options.log_prefix != NULL) /* Build the log file path using the custom prefix if one was configured. */
+    {
+        sprintf(file_path, "%s/%s.mwal.log", wal->dir, wal->options.log_prefix);
+    }
+    /* Otherwise, fall back to the default "swal.log" filename. */
+    else 
+    {
+        sprintf(file_path, "%s/mwal.log", wal->dir);
+    }
+
+    int mode = MWAL_O_CREAT | MWAL_O_RDWR, permission = MWAL_PERM_RW; /* Configure flags to create/open the file for binary read/write with owner permissions. */
+    int fd = mwal_open(file_path, mode, permission);     /* Open the file descriptor via the cross-platform wrapper. */
+    free(file_path);     /* Release the path buffer immediately since the OS now holds the open handle. */
+
+    /* Return an error if the file could not be opened or created on disk. */
+    if (fd < 0)
+    {
+        return MWAL_ERR_LOG_OPEN_FAIL;
+    }
+
+    /* Zero-initialize a stat struct to inspect the opened file's metadata. */
+    mwal_stat_t file_st;
+    memset(&file_st, 0, sizeof(file_st));
+
+    /* Query the current on-disk size of the log file. */
+    mwal_fstat(fd, &file_st);
+
+    /* Pre-allocate the file up to max_file_size if it is smaller than expected. */
+    if ((uint64_t)file_st.st_size < wal->options.max_file_size)
+    {
+        /* Extend the file size on disk; close and fail if disk space allocation fails. */
+        if (mwal_ftruncate(fd, wal->options.max_file_size) < 0)
+        {
+            mwal_close(fd);
+            return MWAL_ERR_LOG_OPEN_FAIL;
+        }
+    }
+
+    /* Seek the file cursor to the last persisted write offset stored in metadata. */
+    mwal_lseek(fd, wal->meta->log_file_pos, SEEK_SET);
+    wal->fd = fd;     /* Store the ready-to-use file descriptor on the WAL handle. */
+    return 0;
+}
+}
+}
 }
 }
 }
