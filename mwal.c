@@ -630,6 +630,18 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
     return 0;
 }
     
+int mwal_clear_replay_cache(mwal_t* wal)
+{
+    if (wal == NULL)
+    {
+        return MWAL_ERR_INVALID_ARG;
+    }
+    if (wal->mmap_buf != NULL)
+    {
+        mwal_munmap(wal->mmap_buf, wal->options.max_file_size);
+        wal->mmap_buf = NULL;
+        return 1;
+    }
     return 0;
 }
     }
