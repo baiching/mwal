@@ -12,7 +12,11 @@ endif()
 project ("mwal" LANGUAGES C)
 
 # Add source to this project's executable.
-add_executable (mwal "mwal.c" "mwal.h")
+add_library(mwal STATIC
+    mwal.c
+    mwal.h
+)
+target_include_directories(mwal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Let CMake handle the C standard for compilers that support it.
 set_target_properties(mwal PROPERTIES
