@@ -46,6 +46,10 @@ typedef struct _stat64 mwal_stat_t;
 #define mwal_lseek      _lseeki64
 #define mwal_fsync      _commit
 #define mwal_mkdir(p)   _mkdir(p)
+
+static inline int mwal_ftruncate(int fd, uint64_t size) {
+    return (_chsize_s(fd, (__int64)size) == 0) ? 0 : -1;
+}
 #else
 /* POSIX headers (Linux, macOS, BSD) */
 #include <sys/mman.h> /* mmap, munmap, msync */
