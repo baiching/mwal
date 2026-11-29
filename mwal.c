@@ -143,14 +143,15 @@ struct mwal_t
     size_t ring_cache_idx;
     time_t last_replay_time;
 };
+
 mwal_options_t* mwal_options_create(void)
 {
-    mwal_options_t* options = (mwal_options_t*)malloc(sizeof(mwal_options_t));
-    memset(options, 0, sizeof(mwal_options_t));
-    options->create_ifNotExist = 1;
-    options->max_file_size = 1 * 1024 * 1024 * 1024LL;  //default 1G
+    mwal_options_t* options = calloc(1, sizeof(mwal_options_t)); /* allocates and automatically zeros the block */
+    options->create_ifNotExist = 1; /* Enables the flag to create the WAL file automatically if it does not already exist */
+    options->max_file_size = 1 * 1024 * 1024 * 1024LL;  /* Sets the maximum WAL file size to 1 GiB (1,073,741,824 bytes); 'LL' ensures 64-bit math to prevent overflow */
     options->user_meta_size = 0;
     options->ring_cache_size = 0;
+
     return options;
 }
 {
