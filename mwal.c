@@ -496,6 +496,137 @@ int mwal_sync_meta(mwal_t* wal)
     return 0;
 }
     
+int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfunc func, void* data)
+{
+    if (wal == NULL || wal->meta == NULL || func == NULL)
+    {
+        return MWAL_ERR_INVALID_ARG;
+    }
+
+    if (offset < wal->meta->log_start_offset || offset > wal->meta->log_end_offset)
+    {
+        return -1;
+    }
+
+    size_t total = wal->meta->log_end_offset - offset;
+    wal->last_replay_time = time(NULL);
+
+    if (limit_len > 0 && limit_len < total)
+    {
+        total = limit_len;
+    }
+
+    /* if nothing to reply */
+    if (total == 0)
+    {
+        return 0;
+    }
+
+    size_t data_len = wal->meta->log_end_offset - offset;
+
+    if (wal->ring_cache != NULL)
+    {
+        if (offset >= wal->ring_cache_start_offset)
+        {
+            //size_t cache_end_idx = wal->ring_cache_idx; /* flag */
+
+            if (wal->ring_cache_idx >= data_len)
+            {
+                func(wal->ring_cache + wal->ring_cache_idx - data_len, total, data);
+            }
+            else
+            {
+                size_t start_pos = wal->options.ring_cache_size - data_len + wal->ring_cache_idx;
+
+                if (total <= wal->options.ring_cache_size - start_pos)
+                {
+                    func(wal->ring_cache + start_pos, total, data);
+                }
+                else
+                {
+                    size_t tlen = wal->options.ring_cache_size - start_pos;
+                    size_t hlen = start_pos + total - wal->options.ring_cache_size;
+                    size_t consumed = func(wal->ring_cache + start_pos, tlen, data);
+
+                    if (tlen == consumed)
+                    {
+                        func(wal->ring_cache, hlen, data);
+                    }
+                    else
+                    {
+                        size_t rem_len = tlen - consumed + hlen;
+                        char* tmp = (char*)calloc(rem_len, sizeof(char));
+                        //char* tmp = (char*)malloc(tlen - consumed + hlen);
+
+                        if (tmp == NULL)
+                        {
+                            return MWAL_ERR_CALLOC_FAIL;
+                        }
+
+                        memcpy(tmp, wal->ring_cache + start_pos + consumed, tlen - consumed);
+                        memcpy(tmp + tlen - consumed, wal->ring_cache, hlen);
+                        func(tmp, rem_len, data);
+                        free(tmp);
+                    }
+                }
+            }
+            return 0;
+        }
+    }
+
+    if (wal->mmap_buf == NULL)
+    {
+        wal->mmap_buf = (char*)mwal_mmap_ro(wal->fd, wal->options.max_file_size);
+        //wal->mmap_buf = (char*)mmap(NULL, wal->options.max_file_size, PROT_READ, MAP_SHARED, wal->fd, 0);
+
+        if (wal->mmap_buf == NULL) {
+            return MWAL_ERR_LOG_OPEN_FAIL;
+        }
+    }
+
+    size_t start_pos = wal->meta->log_file_pos;
+
+    if (wal->meta->log_file_pos >= data_len)
+    {
+        start_pos = wal->meta->log_file_pos - data_len;
+    }
+    else
+    {
+        start_pos = wal->options.max_file_size - data_len + wal->meta->log_file_pos;
+    }
+
+    if ((start_pos + total) <= wal->options.max_file_size)
+    {
+        func((char*)wal->mmap_buf + start_pos, total, data);
+    }
+    else
+    {
+        size_t tlen = wal->options.max_file_size - start_pos;
+        size_t consumed = func((char*)wal->mmap_buf + start_pos, tlen, data);
+        size_t hlen = total + start_pos - wal->options.max_file_size;
+
+        if (consumed == tlen)
+        {
+            func(wal->mmap_buf, hlen, data);
+        }
+        else
+        {
+            size_t rem_len = tlen - consumed + hlen;
+            char* tmp = (char*)calloc(rem_len, sizeof(char));
+            //char* tmp = (char*)malloc(tlen - consumed + hlen);
+
+            if (tmp == NULL)
+            {
+                return MWAL_ERR_CALLOC_FAIL;
+            }
+
+            memcpy(tmp, (char*)wal->mmap_buf + start_pos + consumed, tlen - consumed);
+            memcpy(tmp + tlen - consumed, wal->mmap_buf, hlen);
+
+            func(tmp, tlen - consumed + hlen, data);
+            free(tmp);
+        }
+    }
     return 0;
 }
     
