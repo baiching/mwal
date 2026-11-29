@@ -154,6 +154,20 @@ mwal_options_t* mwal_options_create(void)
 
     return options;
 }
+void mwal_options_destroy(mwal_options_t* options)
+{
+    if (options != NULL)
+    {
+        free(options);
+    }
+    else
+    {
+        return; /* if option is NULL */
+    }
+}
+}
+}
+}
 {
 	printf("Hello CMake.\n");
 	return 0;
