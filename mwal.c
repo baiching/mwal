@@ -675,6 +675,33 @@ int mwal_reset(mwal_t* wal, size_t offset, uint64_t cksm)
 }
 }
 }
+
+int mwal_close(mwal_t* wal)
+{
+    if (wal == NULL)
+    {
+        return -1;
+    }
+
+    mwal_clear_replay_cache(wal);
+
+    if (-1 != wal->fd)
+    {
+        mwal_sys_close(wal->fd);
+        wal->fd = -1;
+    }
+    if (NULL != wal->ring_cache)
+    {
+        free(wal->ring_cache);
+    }
+    if (NULL != wal->meta)
+    {
+        mwal_munmap(wal->meta, wal->options.user_meta_size + MWAL_META_SIZE);
+    }
+    //mwal_clear_replay_cache(wal);
+    free(wal->dir);
+    free(wal);
+    return 0;
 }
 
 int mwal_dump_ring_cache(mwal_t* wal, const char* file)
