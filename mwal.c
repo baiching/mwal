@@ -33,6 +33,9 @@
 #define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
 #define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
 #endif
+
+/* Types & File Operations */
+typedef struct _stat64 mwal_stat_t;
 #else
 /* POSIX headers (Linux, macOS, BSD) */
 #include <sys/mman.h> /* mmap, munmap, msync */
