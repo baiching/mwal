@@ -5,6 +5,9 @@
 #include <stdio.h>
 
 typedef struct mwal_options_t mwal_options_t;
+/* Opaque handle representing an open Write-Ahead Log instance.
+ * Internal fields are hidden in the .c implementation file (encapsulation). 
+ */
 typedef struct mwal_t mwal_t;
 
 #define MWAL_ERR_MALLOC_FAIL		-100
@@ -31,10 +34,17 @@ struct mwal_options_t
 	mwal_cksm_func* cksm_func;		/* Custom checksum function (NULL likely uses a default) */
 	const char* log_prefix;			/* Filename prefix for log files in the target directory */
 };
-
+/* Allocates and initializes a mwal_options_t struct with default settings. */
 mwal_options_t* mwal_options_create(void);
+
+/* Frees a swal_options_t struct created by mwal_options_create(). */
 void mwal_options_destroy(mwal_options_t* options);
 
+/* Opens (or creates) a WAL in the given directory.
+ * - dir:     Path to the directory storing the WAL files.
+ * - options: Configuration options (or NULL for defaults).
+ * - wal:     Output pointer that receives the initialized WAL handle.
+ * Returns 0 on success, or a negative SWAL_ERR_* code on failure. */
 int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal);
 
 
