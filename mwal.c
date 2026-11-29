@@ -373,6 +373,100 @@ void* mwal_user_meta(mwal_t* wal)
     char* meta = (char*)wal->meta;
     return meta + MWAL_META_SIZE;
 }
+int mwal_append(mwal_t* wal, const void* log, size_t loglen)
+{
+    if (wal == NULL || wal->meta == NULL || (log == NULL && loglen > 0))
+    {
+        return MWAL_ERR_INVALID_ARG;
+    }
+
+    if (loglen == 0)
+    {
+        return 0;
+    }
+
+    if (wal->options.max_file_size == 0)
+    {
+        return MWAL_ERR_INVALID_ARG;
+    }
+
+    const char* p = (const char*)log;
+    size_t write_len = loglen;
+
+    while (write_len)
+    {
+        size_t thislen = wal->options.max_file_size - wal->meta->log_file_pos;
+
+        if (thislen > write_len) {
+            thislen = write_len;
+        }
+
+        unsigned int chunk = (thislen > (size_t)INT_MAX) ? (unsigned int)INT_MAX : (unsigned int)thislen; /* addition */
+            
+        int written = mwal_sys_write(wal->fd, p, chunk);
+
+        if (written <= 0)
+        {
+            return (written < 0) ? written : -1;
+        }
+
+        /* Advance by actual bytes written to safely handle partial/short writes */
+        size_t n = (size_t)written;
+        wal->meta->log_file_pos += n;
+
+        if (wal->meta->log_file_pos == wal->options.max_file_size)
+        {
+            wal->meta->log_file_pos = 0;
+            mwal_sys_lseek(wal->fd, 0, SEEK_SET);
+        }
+
+        write_len -= n;
+        p += n;
+    }
+
+    wal->meta->log_end_offset += loglen;
+
+    if (wal->meta->log_end_offset - wal->meta->log_start_offset >= (wal->options.max_file_size))
+    {
+        wal->meta->log_start_offset = wal->meta->log_end_offset - wal->options.max_file_size;
+    }
+
+    if (wal->options.cksm_func != NULL)
+    {
+        wal->meta->cksm = wal->options.cksm_func(wal->meta->cksm, (const unsigned char*)log, loglen);
+    }
+
+    if (wal->ring_cache != NULL)
+    {
+        size_t len = loglen;
+        p = (const char*)log;
+       
+        while (len)
+        {
+            size_t thislen = wal->options.ring_cache_size - wal->ring_cache_idx;
+            if (thislen > len) {
+                thislen = len;
+            }
+                
+            memcpy(wal->ring_cache + wal->ring_cache_idx, p, thislen);
+            wal->ring_cache_idx += thislen;
+
+            if (wal->ring_cache_idx == wal->options.ring_cache_size)
+            {
+                wal->ring_cache_idx = 0;
+            }
+            len -= thislen;
+            p += thislen;
+        }
+
+
+        if (wal->meta->log_end_offset - wal->ring_cache_start_offset >= (wal->options.ring_cache_size))
+        {
+            wal->ring_cache_start_offset = wal->meta->log_end_offset - wal->options.ring_cache_size;
+        }
+    }
+    return 0;
+}
 }
 }
 }
