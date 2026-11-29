@@ -36,6 +36,16 @@
 
 /* Types & File Operations */
 typedef struct _stat64 mwal_stat_t;
+
+#define mwal_open       _open
+#define mwal_close      _close
+#define mwal_read       _read
+#define mwal_write      _write
+#define mwal_stat       _stat64
+#define mwal_fstat      _fstat64
+#define mwal_lseek      _lseeki64
+#define mwal_fsync      _commit
+#define mwal_mkdir(p)   _mkdir(p)
 #else
 /* POSIX headers (Linux, macOS, BSD) */
 #include <sys/mman.h> /* mmap, munmap, msync */
