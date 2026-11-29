@@ -114,16 +114,18 @@ static inline void* mwal_mmap_ro(int fd, size_t len) {
 /* Types & File Operations */
 typedef struct stat mwal_stat_t;
 
-#define mwal_open       open
-#define mwal_close      close
-#define mwal_read       read
-#define mwal_write      write
-#define mwal_stat       stat
-#define mwal_fstat      fstat
-#define mwal_lseek      lseek
-#define mwal_fsync      fsync
-#define mwal_mkdir(p)   mkdir((p), 0755)
-#define mwal_ftruncate  ftruncate
+#define mwal_sys_open       open
+#define mwal_sys_close      close
+#define mwal_sys_read       read
+#define mwal_sys_write      write
+#define mwal_sys_stat       stat
+#define mwal_sys_fstat      fstat
+#define mwal_sys_lseek      lseek
+#define mwal_sys_fsync      fsync
+#define mwal_sys_mkdir(p)   mkdir((p), 0755)
+#define mwal_sys_ftruncate  ftruncate
+#define mwal_sys_strdup     strdup
+#define mwal_sys_fdatasync  fdatasync
 
 /* Memory-Mapped File Helpers */
 static inline void* mwal_mmap_rw(int fd, size_t len) {
