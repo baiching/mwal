@@ -65,6 +65,16 @@ struct mwal_t
     size_t ring_cache_idx;
     time_t last_replay_time;
 };
+mwal_options_t* mwal_options_create(void)
+{
+    mwal_options_t* options = (mwal_options_t*)malloc(sizeof(mwal_options_t));
+    memset(options, 0, sizeof(mwal_options_t));
+    options->create_ifNotExist = 1;
+    options->max_file_size = 1 * 1024 * 1024 * 1024LL;  //default 1G
+    options->user_meta_size = 0;
+    options->ring_cache_size = 0;
+    return options;
+}
 {
 	printf("Hello CMake.\n");
 	return 0;
