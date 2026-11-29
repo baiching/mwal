@@ -52,6 +52,19 @@ typedef struct mwal_meta_t
     size_t log_file_pos;
     uint64_t cksm;
 } mwal_meta_t;
+
+struct mwal_t
+{
+    char* dir;
+    mwal_meta_t* meta;
+    mwal_options_t options;
+    int fd;
+    void* mmap_buf;
+    char* ring_cache;
+    size_t ring_cache_start_offset;
+    size_t ring_cache_idx;
+    time_t last_replay_time;
+};
 {
 	printf("Hello CMake.\n");
 	return 0;
