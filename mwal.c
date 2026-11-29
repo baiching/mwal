@@ -676,7 +676,38 @@ int mwal_reset(mwal_t* wal, size_t offset, uint64_t cksm)
 }
 }
 }
+
+int mwal_dump_ring_cache(mwal_t* wal, const char* file)
 {
-	printf("Hello CMake.\n");
+    if (NULL == wal || NULL == wal->ring_cache || NULL == file)
+    {
+        return -1;
+    }
+    int mode = MWAL_O_CREAT | MWAL_O_RDWR, permission = MWAL_PERM_RW;
+    int fd = mwal_sys_open(file, mode, permission);
+
+    if (fd < 0)
+    {
+        return -1;
+    }
+
+    const char* p = wal->ring_cache;
+    size_t remaining = wal->options.ring_cache_size;
+
+    while (remaining > 0) {
+        unsigned int chunk = (remaining > (size_t)INT_MAX) ? (unsigned int)INT_MAX : (unsigned int)remaining;
+        int written = mwal_sys_write(fd, p, chunk);
+
+        if (written <= 0)
+{
+            mwal_sys_close(fd);
+            return -1;
+        }
+
+        p += (size_t)written;
+        remaining -= (size_t)written;
+    }
+    //write(fd, wal->ring_cache, wal->options.ring_cache_size);
+    mwal_sys_close(fd);
 	return 0;
 }
