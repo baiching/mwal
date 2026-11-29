@@ -140,6 +140,12 @@ static inline int mwal_msync(void* addr, size_t len) {
 static inline int mwal_munmap(void* addr, size_t len) {
     return munmap(addr, len);
 }
+
+static inline void* mwal_mmap_ro(int fd, size_t len) {
+    void* ptr = mmap(NULL, len, PROT_READ, MAP_SHARED, fd, 0);
+    return (ptr == MAP_FAILED) ? NULL : ptr;
+}
+
 #endif
 
 #include "mwal.h"
