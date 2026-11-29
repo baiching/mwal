@@ -672,8 +672,20 @@ int mwal_reset(mwal_t* wal, size_t offset, uint64_t cksm)
     
     return 0;
 }
+
+uint64_t mwal_cksm(mwal_t* wal)
+{
+    return wal->meta->cksm;
 }
+
+size_t mwal_start_offset(mwal_t* wal)
+{
+    return wal->meta->log_start_offset;
 }
+
+size_t mwal_end_offset(mwal_t* wal)
+{
+    return wal->meta->log_end_offset;
 }
 
 int mwal_close(mwal_t* wal)
