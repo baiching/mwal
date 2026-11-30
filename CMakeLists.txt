@@ -15,8 +15,19 @@ project ("mwal" LANGUAGES C)
 add_library(mwal STATIC
     mwal.c
     mwal.h
-)
+ )
 target_include_directories(mwal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(mwal_test      tests/mwal_test.c)
+    target_link_libraries(mwal_test PRIVATE mwal)
+    add_test(NAME mwal_basic_test COMMAND mwal_test)
+
+    add_executable(mwal_test_all  tests/mwal_test_all.c)
+    target_link_libraries(mwal_test_all PRIVATE mwal)
+    add_test(NAME mwal_all_test   COMMAND mwal_test_all)
+endif()
 
 # Let CMake handle the C standard for compilers that support it.
 set_target_properties(mwal PROPERTIES
