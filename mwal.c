@@ -155,9 +155,9 @@ static inline void* mwal_mmap_ro(int fd, size_t len) {
 
 typedef struct mwal_meta_t
 {
-    size_t log_start_offset;
-    size_t log_end_offset;
-    size_t log_file_pos;
+    uint64_t log_start_offset;
+    uint64_t log_end_offset;
+    uint64_t log_file_pos;
     uint64_t cksm;
 } mwal_meta_t;
 
