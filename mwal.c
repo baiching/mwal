@@ -21,17 +21,17 @@
 #include <share.h> /* Provides _SH_DENYNO */
 
 /* Flags & Permissions */
-#define MWAL_O_RDONLY   (_O_RDONLY | _O_BINARY)
-#define MWAL_O_WRONLY   (_O_WRONLY | _O_BINARY)
-#define MWAL_O_RDWR     (_O_RDWR   | _O_BINARY)
-#define MWAL_O_CREAT    (_O_CREAT  | _O_BINARY)
-#define MWAL_O_TRUNC    (_O_TRUNC  | _O_BINARY)
-#define MWAL_O_APPEND   (_O_APPEND | _O_BINARY)
-#define MWAL_PERM_RW    (_S_IREAD  | _S_IWRITE)
+#define MWAL_O_RDONLY   (_O_RDONLY | _O_BINARY) /* Read-only + binary mode (no CRLF translation) */
+#define MWAL_O_WRONLY   (_O_WRONLY | _O_BINARY) /* Write-only + binary mode */
+#define MWAL_O_RDWR     (_O_RDWR   | _O_BINARY) /* Read/write + binary mode */
+#define MWAL_O_CREAT    (_O_CREAT  | _O_BINARY) /* Create if missing + binary mode */
+#define MWAL_O_TRUNC    (_O_TRUNC  | _O_BINARY) /* Truncate existing file + binary mode */
+#define MWAL_O_APPEND   (_O_APPEND | _O_BINARY) /* Append mode + binary mode */
+#define MWAL_PERM_RW    (_S_IREAD  | _S_IWRITE) /* Owner read + write permission */
 
-#ifndef S_ISDIR
-#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
-#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#ifndef S_ISDIR      /* If S_ISDIR isn't already provided by the CRT */
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)    /* Detect a directory from st_mode */
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)    /* Detect a regular file from st_mode */
 #endif
 
 /* Types & File Operations */
@@ -42,58 +42,59 @@ typedef struct _stat64 mwal_stat_t;
 #define mwal_sys_write      _write
 #define mwal_sys_stat       _stat64
 #define mwal_sys_fstat      _fstat64
-#define mwal_sys_lseek      _lseeki64
+#define mwal_sys_lseek      _lseeki64       /* 64-bit seek within the file */
 #define mwal_sys_fsync      _commit
 #define mwal_sys_mkdir(p)   _mkdir(p)
-#define mwal_sys_strdup     _strdup
-#define mwal_sys_fdatasync  _commit
+#define mwal_sys_strdup     _strdup         /* Duplicate a string (Microsoft name) */
+#define mwal_sys_fdatasync  _commit         /* Data sync: same as fsync on Windows */
 
 static inline int mwal_sys_open(const char* path, int oflag, int pmode) {
-    int fd = -1;
-    errno_t err = _sopen_s(&fd, path, oflag, _SH_DENYNO, pmode);
-    return (err == 0) ? fd : -1;
+    int fd = -1;                                                    /* Will hold the opened file descriptor, -1 on failure */
+    errno_t err = _sopen_s(&fd, path, oflag, _SH_DENYNO, pmode);    /* Share-aware open */
+    return (err == 0) ? fd : -1;                                    /* Return the fd on success, else -1 */
 }
 
 static inline int mwal_ftruncate(int fd, uint64_t size) {
-    return (_chsize_s(fd, (__int64)size) == 0) ? 0 : -1;
+    return (_chsize_s(fd, (__int64)size) == 0) ? 0 : -1;        /* Resize file; 0 on success */
 }
 
 /* Memory-Mapped File Helpers (replaces mmap / msync / munmap) */
 static inline void* mwal_mmap_rw(int fd, size_t len) {
-    HANDLE hFile = (HANDLE)_get_osfhandle(fd);
-    if (hFile == INVALID_HANDLE_VALUE) return NULL;
+    HANDLE hFile = (HANDLE)_get_osfhandle(fd);                  /* Convert C fd to Win32 HANDLE */
+    if (hFile == INVALID_HANDLE_VALUE) return NULL;             /* Bail if fd is not valid */
 
-    DWORD high = (DWORD)((uint64_t)len >> 32);
-    DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);
-    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READWRITE, high, low, NULL);
-    if (hMap == NULL) return NULL;
+    DWORD high = (DWORD)((uint64_t)len >> 32);                  /* Upper 32 bits of the map size */
+    DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);            /* Lower 32 bits of the map size */
+    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READWRITE, high, low, NULL);     /* Create shared RW mapping */
+    if (hMap == NULL) return NULL;                               /* return if mapping creation failed */
 
-    void* ptr = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, len);
+    void* ptr = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, len);    /* Map whole file into memory */
     CloseHandle(hMap); /* Safe on Windows: the mapped view holds its own reference */
+
     return ptr;
 }
 
 static inline int mwal_msync(void* addr, size_t len) {
-    if (!FlushViewOfFile(addr, len)) return -1;
+    if (!FlushViewOfFile(addr, len)) return -1;                 /* Flush mapped pages to disk */
     return 0;
 }
 
 static inline int mwal_munmap(void* addr, size_t len) {
-    (void)len;
-    return UnmapViewOfFile(addr) ? 0 : -1;
+    (void)len;                                                  /* len is unused but kept for POSIX-compatible signature */
+    return UnmapViewOfFile(addr) ? 0 : -1;                      /* Unmap and report success/failure */
 }
 
 static inline void* mwal_mmap_ro(int fd, size_t len) {
-    HANDLE hFile = (HANDLE)_get_osfhandle(fd);
-    if (hFile == INVALID_HANDLE_VALUE) return NULL;
+    HANDLE hFile = (HANDLE)_get_osfhandle(fd);                  /* Convert fd to Win32 HANDLE */
+    if (hFile == INVALID_HANDLE_VALUE) return NULL;             /* Invalid fd */
 
-    DWORD high = (DWORD)((uint64_t)len >> 32);
-    DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);
-    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, high, low, NULL);
-    if (hMap == NULL) return NULL;
+    DWORD high = (DWORD)((uint64_t)len >> 32);                  /* High 32 bits of the size */
+    DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);            /* Low 32 bits of the size */
+    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, high, low, NULL);  /* Create read-only mapping */
+    if (hMap == NULL) return NULL;                              /* if mapping failed */
 
-    void* ptr = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, len);
-    CloseHandle(hMap);
+    void* ptr = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, len);      /* get the mapped view */
+    CloseHandle(hMap);                                              /* closing the file handle */
     return ptr;
 }
 
@@ -263,27 +264,28 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         return MWAL_ERR_INVALID_ARG; /* Replace with your actual invalid-arg error code */
     }
 
-    mwal_t* wal_log = calloc(1, sizeof(mwal_t));
+    mwal_t* wal_log = calloc(1, sizeof(mwal_t));    /* Allocate and zero the WAL handle */
 
     if (wal_log == NULL)
     {
         return MWAL_ERR_CALLOC_FAIL;
     }
+
     wal_log->fd = -1;
 
-    wal_log->dir = mwal_sys_strdup(dir);
+    wal_log->dir = mwal_sys_strdup(dir); /* Duplicate the caller's directory path */
 
     if (wal_log->dir == NULL)
     {
-        free(wal_log);
-        return MWAL_ERR_CALLOC_FAIL;
+        free(wal_log);                  /* Clean up on strdup failure */
+        return MWAL_ERR_CALLOC_FAIL;    /* Out of memory */
     }
 
     /*
      * open/create meta file
      */
-    size_t len = strlen(dir) + 1024;
-    char *meta_path = calloc(len, sizeof(char));
+    size_t len = strlen(dir) + 1024; 
+    char *meta_path = calloc(len, sizeof(char)); /* Zeroed path buffer */
 
     if (meta_path == NULL)
     {
@@ -302,7 +304,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     }
 
     int mode = MWAL_O_RDWR, permission = MWAL_PERM_RW;
-    //int mmap_mode = PROT_READ | PROT_WRITE;
+
     if (options->create_ifNotExist)
     {
         mode |= MWAL_O_CREAT;
@@ -742,7 +744,7 @@ int mwal_dump_ring_cache(mwal_t* wal, const char* file)
         int written = mwal_sys_write(fd, p, chunk);
 
         if (written <= 0)
-        {
+        { 
             mwal_sys_close(fd);
             return -1;
         }
