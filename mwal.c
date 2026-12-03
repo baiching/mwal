@@ -159,6 +159,15 @@ static inline int mwal_sys_mkdir(const char* path) {
     free(wpath);
     return rc;
 }
+
+static inline int mwal_sys_stat(const char* path, mwal_stat_t* st) {
+    wchar_t* wpath = utf8_to_wide(path, NULL);
+    if (wpath == NULL) return -1;
+    int rc = _wstat64(wpath, st);
+    free(wpath);
+    return rc;
+}
+
 static inline int mwal_sys_open(const char* path, int oflag, int pmode) {
     int fd = -1;                                                    /* Will hold the opened file descriptor, -1 on failure */
     errno_t err = _sopen_s(&fd, path, oflag, _SH_DENYNO, pmode);    /* Share-aware open */
