@@ -40,11 +40,11 @@ typedef struct _stat64 mwal_stat_t;
 #define mwal_sys_close      _close
 #define mwal_sys_read       _read
 #define mwal_sys_write      _write
-#define mwal_sys_stat       _stat64
+//#define mwal_sys_stat       _stat64
 #define mwal_sys_fstat      _fstat64
 #define mwal_sys_lseek      _lseeki64       /* 64-bit seek within the file */
 #define mwal_sys_fsync      _commit
-#define mwal_sys_mkdir(p)   _mkdir(p)
+//#define mwal_sys_mkdir(p)   _mkdir(p)
 #define mwal_sys_strdup     _strdup         /* Duplicate a string (Microsoft name) */
 #define mwal_sys_fdatasync  _commit         /* Data sync: same as fsync on Windows */
 
@@ -447,7 +447,20 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         return MWAL_ERR_META_OPEN_FAIL;
     }
 
-    if (mwal_ftruncate(meta_fd, options->user_meta_size + MWAL_META_SIZE) < 0)
+    mwal_stat_t meta_st;
+
+    if (mwal_sys_fstat(meta_fd, &meta_st) != 0)
+    {
+        mwal_sys_close(meta_fd);
+        free(wal_log->dir);
+        free(wal_log);
+        return MWAL_ERR_META_OPEN_FAIL;
+    }
+
+    uint64_t meta_want = (uint64_t)options->user_meta_size + MWAL_META_SIZE;
+    if ((uint64_t)meta_st.st_size < meta_want)
+    {
+        if (mwal_ftruncate(meta_fd, meta_want) < 0)
     {
         mwal_sys_close(meta_fd);
         free(wal_log->dir);
