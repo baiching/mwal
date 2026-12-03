@@ -152,6 +152,7 @@ static inline wchar_t* utf8_to_wide(const char* utf8, int* out_len)
     if (out_len) *out_len = written;
     return wide;
 }
+
 static inline int mwal_sys_mkdir(const char* path) {
     wchar_t* wpath = utf8_to_wide(path, NULL);
     if (wpath == NULL) return -1;
@@ -251,7 +252,7 @@ typedef struct stat mwal_stat_t;
 #define mwal_sys_lseek      lseek
 #define mwal_sys_fsync      fsync
 #define mwal_sys_mkdir(p)   mkdir((p), 0755)
-#define mwal_sys_ftruncate  ftruncate
+#define mwal_ftruncate  ftruncate
 #define mwal_sys_strdup     strdup
 #define mwal_sys_fdatasync  fdatasync
 
@@ -368,7 +369,7 @@ static int open_wal_logfile(mwal_t* wal)
     mwal_sys_fstat(fd, &file_st);
 
     /* Pre-allocate the file up to max_file_size if it is smaller than expected. */
-    if ((uint64_t)file_st.st_size < wal->options.max_file_size)
+    if ((uint64_t)file_st.st_size < wal->options.max_file_size && (uint64_t)file_st.st_size < wal->meta->log_end_offset)
     {
         /* Extend the file size on disk; close and fail if disk space allocation fails. */
         if (mwal_ftruncate(fd, wal->options.max_file_size) < 0)
@@ -461,11 +462,12 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     if ((uint64_t)meta_st.st_size < meta_want)
     {
         if (mwal_ftruncate(meta_fd, meta_want) < 0)
-    {
-        mwal_sys_close(meta_fd);
-        free(wal_log->dir);
-        free(wal_log);
-        return MWAL_ERR_META_OPEN_FAIL;
+        {
+            mwal_sys_close(meta_fd);
+            free(wal_log->dir);
+            free(wal_log);
+            return MWAL_ERR_META_OPEN_FAIL;
+        }
     }
 
     mwal_meta_t* meta = (mwal_meta_t*)mwal_mmap_rw(meta_fd, options->user_meta_size + MWAL_META_SIZE);
@@ -657,9 +659,9 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
     size_t total = wal->meta->log_end_offset - offset;
     wal->last_replay_time = time(NULL);
 
-    if (limit_len > 0 && limit_len < total)
+    if (limit_len >= 0 && (uint64_t)limit_len < total)
     {
-        total = limit_len;
+        total = (size_t)limit_len;
     }
 
     /* if nothing to reply */
