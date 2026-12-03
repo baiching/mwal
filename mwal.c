@@ -48,6 +48,110 @@ typedef struct _stat64 mwal_stat_t;
 #define mwal_sys_strdup     _strdup         /* Duplicate a string (Microsoft name) */
 #define mwal_sys_fdatasync  _commit         /* Data sync: same as fsync on Windows */
 
+static inline char* wide_to_utf8(const wchar_t* wide, int* out_len)
+{
+    if (wide == NULL)
+        return NULL;
+
+    int wide_len = (int)wcslen(wide);
+    if (wide_len == 0) {
+        char* empty = (char*)malloc(1);
+        if (empty) empty[0] = '\0';
+        if (out_len) *out_len = 0;
+        return empty;
+    }
+
+    /* Step 1: query required buffer size (bytes, no null terminator) */
+    int utf8_len = WideCharToMultiByte(
+        CP_UTF8,
+        WC_ERR_INVALID_CHARS,                  /* flags; use WC_ERR_INVALID_CHARS for strict mode */
+        wide,
+        wide_len,
+        NULL,
+        0,
+        NULL,
+        NULL);
+
+    if (utf8_len <= 0)
+        return NULL;
+
+    /* Step 2: allocate + convert. +1 for null terminator. */
+    char* utf8 = (char*)malloc((size_t)utf8_len + 1);
+    if (utf8 == NULL) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+
+    int written = WideCharToMultiByte(
+        CP_UTF8,
+        WC_ERR_INVALID_CHARS,
+        wide,
+        wide_len,
+        utf8,
+        utf8_len,
+        NULL,
+        NULL);
+
+    if (written <= 0) {
+        free(utf8);
+        return NULL;
+    }
+
+    utf8[written] = '\0';
+    if (out_len) *out_len = written;
+    return utf8;
+}
+
+static inline wchar_t* utf8_to_wide(const char* utf8, int* out_len)
+{
+    if (utf8 == NULL)
+        return NULL;
+
+    int utf8_len = (int)strlen(utf8);
+    if (utf8_len == 0) {
+        wchar_t* empty = (wchar_t*)malloc(sizeof(wchar_t));
+        if (empty) empty[0] = L'\0';
+        if (out_len) *out_len = 0;
+        return empty;
+    }
+
+    /* Step 1: query required buffer size (in wchar_t units) */
+    int wide_len = MultiByteToWideChar(
+        CP_UTF8,
+        MB_ERR_INVALID_CHARS,                  /* flags; use MB_ERR_INVALID_CHARS for strict mode */
+        utf8,
+        utf8_len,
+        NULL,
+        0);
+
+    if (wide_len <= 0)
+        return NULL;
+
+    /* Step 2: allocate + convert. +1 for null terminator. */
+    wchar_t* wide = (wchar_t*)malloc(((size_t)wide_len + 1) * sizeof(wchar_t));
+
+    if (wide == NULL) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+
+    int written = MultiByteToWideChar(
+        CP_UTF8,
+        MB_ERR_INVALID_CHARS,
+        utf8,
+        utf8_len,
+        wide,
+        wide_len);
+
+    if (written <= 0) {
+        free(wide);
+        return NULL;
+    }
+
+    wide[written] = L'\0';
+    if (out_len) *out_len = written;
+    return wide;
+}
 static inline int mwal_sys_open(const char* path, int oflag, int pmode) {
     int fd = -1;                                                    /* Will hold the opened file descriptor, -1 on failure */
     errno_t err = _sopen_s(&fd, path, oflag, _SH_DENYNO, pmode);    /* Share-aware open */
