@@ -170,7 +170,14 @@ static inline int mwal_sys_stat(const char* path, mwal_stat_t* st) {
 
 static inline int mwal_sys_open(const char* path, int oflag, int pmode) {
     int fd = -1;                                                    /* Will hold the opened file descriptor, -1 on failure */
-    errno_t err = _sopen_s(&fd, path, oflag, _SH_DENYNO, pmode);    /* Share-aware open */
+    wchar_t* wpath = utf8_to_wide(path, NULL);
+    if (wpath == NULL)
+    {
+        return -1;
+    }
+
+    errno_t err = _wsopen_s(&fd, wpath, oflag, _SH_DENYNO, pmode);    /* Share-aware open */
+    free(wpath);
     return (err == 0) ? fd : -1;                                    /* Return the fd on success, else -1 */
 }
 
