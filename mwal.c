@@ -192,7 +192,7 @@ static inline void* mwal_mmap_rw(int fd, size_t len) {
 
     DWORD high = (DWORD)((uint64_t)len >> 32);                  /* Upper 32 bits of the map size */
     DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);            /* Lower 32 bits of the map size */
-    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READWRITE, high, low, NULL);     /* Create shared RW mapping */
+    HANDLE hMap = CreateFileMappingW(hFile, NULL, PAGE_READWRITE, high, low, NULL);     /* Create shared RW mapping */
     if (hMap == NULL) return NULL;                               /* return if mapping creation failed */
 
     void* ptr = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, len);    /* Map whole file into memory */
@@ -215,12 +215,12 @@ static inline void* mwal_mmap_ro(int fd, size_t len) {
     HANDLE hFile = (HANDLE)_get_osfhandle(fd);                  /* Convert fd to Win32 HANDLE */
     if (hFile == INVALID_HANDLE_VALUE) return NULL;             /* Invalid fd */
 
-    DWORD high = (DWORD)((uint64_t)len >> 32);                  /* High 32 bits of the size */
-    DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);            /* Low 32 bits of the size */
-    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, high, low, NULL);  /* Create read-only mapping */
+    //DWORD high = (DWORD)((uint64_t)len >> 32);                  /* High 32 bits of the size */
+    //DWORD low = (DWORD)((uint64_t)len & 0xFFFFFFFF);            /* Low 32 bits of the size */
+    HANDLE hMap = CreateFileMappingW(hFile, NULL, PAGE_READONLY, 0, 0, NULL);  /* Create read-only mapping */
     if (hMap == NULL) return NULL;                              /* if mapping failed */
 
-    void* ptr = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, len);      /* get the mapped view */
+    void* ptr = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);      /* get the mapped view */
     CloseHandle(hMap);                                              /* closing the file handle */
     return ptr;
 }
