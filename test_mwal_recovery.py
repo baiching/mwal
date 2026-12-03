@@ -22,8 +22,12 @@ import ctypes
 import json
 import os
 import random
+import shutil
+import signal
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 import zlib
 
@@ -860,6 +864,616 @@ class TestRandomizedRecovery(RecoveryBase):
 
 
 # ---------------------------------------------------------------------------
+# UTF-8 / wide-character fidelity, truncation, and corruption
+# ---------------------------------------------------------------------------
+
+
+def _safe_decode(data):
+    """Decode UTF-8 without ever raising; return (ok, text_or_error).
+
+    Recovery tests must never let a ``UnicodeDecodeError`` escape the harness:
+    a WAL is an untyped byte stream, so a torn or corrupt tail can leave an
+    incomplete multibyte sequence that only a *reader* would choke on.
+    """
+    try:
+        return True, bytes(data).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return False, exc
+
+
+class _Utf8Case(RecoveryBase):
+    """Per-scenario isolation helpers for the UTF-8 tests.
+
+    Each scenario/sub-test gets its own scratch directory so that log files,
+    ``log_end_offset`` metadata, and open handles never leak between cases
+    (the shared ``self.dir`` is reused for the whole test method otherwise).
+    """
+
+    def _fresh(self, prefix):
+        directory = tempfile.mkdtemp(prefix=prefix + "_", dir=harness.TMP_ROOT)
+        self.addCleanup(shutil.rmtree, directory, True)
+        return directory
+
+    def _open_in(self, directory, **overrides):
+        return self._open_at(directory, harness.options(**overrides), 0)
+
+    def _log(self, directory):
+        return os.path.join(directory, "mwal.log")
+
+    def _write_log(self, directory, data):
+        with open(self._log(directory), "wb") as fh:
+            fh.write(data)
+
+    def _read_log(self, directory):
+        with open(self._log(directory), "rb") as fh:
+            return fh.read()
+
+
+class TestUtf8MultibyteRoundTrip(_Utf8Case):
+    """Valid multibyte/wide-char payloads survive append + recovery byte-exact."""
+
+    CASES = [
+        ("simplified-chinese-3byte", "你好，世界！"),
+        ("traditional-chinese-3byte", "繁體中文測試資料"),
+        ("russian-cyrillic-2byte", "Привет, мир!"),
+        ("cjk-ext-b-4byte", "\U00020000\U00020001\U00020002"),
+        ("emoji-4byte", "\U0001F600\U0001F680\U0001F525"),
+        ("grapheme-e-combining", "e\u0301"),
+        ("grapheme-zwj-family", "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"),
+        ("grapheme-regional-flags", "\U0001F1F7\U0001F1FA\U0001F1E8\U0001F1F3"),
+        ("mixed-scripts", "abcПривет你好\U0001F600"),
+    ]
+
+    def test_round_trip(self):
+        for label, text in self.CASES:
+            with self.subTest(case=label):
+                directory = self._fresh("utf8rt")
+                value = text.encode("utf-8")
+                record = _encode_record(_OP_SET, b"k", value, 1)
+
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=64)
+                self.assert_rc(wal.append(record), 0, "append")
+                self.sync_and_close(wal)
+
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=64)
+                rc, presented, parser = self.replay_frames(wal)
+                self.assert_rc(rc, 0, "replay")
+                self.assertEqual(presented, record, "presented bytes changed")
+                self.assertIsNone(parser.error, "unexpected parse error")
+                self.assertFalse(parser.torn_tail, "unexpected torn tail")
+                self.assertEqual(parser.applied, 1, "record not applied")
+                self.assertEqual(parser.state[b"k"], value, "value bytes differ")
+                self.assertEqual(value.decode("utf-8"), text, "utf-8 round-trip")
+                self.sync_and_close(wal)
+
+
+class TestUtf8ByteLength(_Utf8Case):
+    """Record headers must carry UTF-8 byte length, not ``len(str)`` char count."""
+
+    CASES = [
+        ("chinese", "你好世界"),   # 4 chars -> 12 bytes
+        ("russian", "Привет"),     # 6 chars -> 12 bytes
+        ("emoji", "\U0001F600\U0001F600"),  # 2 chars -> 8 bytes
+        ("mixed", "a你П\U0001F600"),  # 4 chars -> 10 bytes
+    ]
+
+    def test_header_uses_byte_length(self):
+        for label, text in self.CASES:
+            with self.subTest(case=label):
+                directory = self._fresh("utf8len")
+                value = text.encode("utf-8")
+                self.assertNotEqual(len(value), len(text), "case must differ chars vs bytes")
+
+                record = _encode_record(_OP_SET, b"key", value, 7)
+                _op, key_len, value_len, seq = struct.unpack_from(
+                    "<BHIQ", record, len(_MAGIC)
+                )
+                self.assertEqual(value_len, len(value), "header value_len != byte length")
+                self.assertEqual(key_len, 3, "key byte length")
+                self.assertEqual(seq, 7, "seq preserved")
+
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                self.assert_rc(wal.append(record), 0, "append")
+                self.assertEqual(wal.end, len(record), "end offset is byte-based")
+                self.sync_and_close(wal)
+
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                rc, presented, parser = self.replay_frames(wal)
+                self.assert_rc(rc, 0, "replay")
+                self.assertEqual(presented, record, "replayed bytes changed")
+                self.assertEqual(parser.state[b"key"], value, "recovered value bytes")
+                self.assertEqual(len(parser.state[b"key"]), len(value))
+                self.sync_and_close(wal)
+
+
+class TestUtf8MidCharTruncation(_Utf8Case):
+    """A crash mid-multibyte-char keeps the committed prefix, drops the tail."""
+
+    CASES = [
+        ("chinese-3byte", "中"),
+        ("russian-2byte", "П"),
+        ("emoji-4byte", "\U0001F600"),
+    ]
+
+    @staticmethod
+    def _cuts_inside(char_bytes):
+        # Leave 1..n-1 bytes of the final character on disk.
+        return [char_bytes - k for k in range(1, char_bytes)]
+
+    def test_truncated_tail_is_discarded(self):
+        for label, text in self.CASES:
+            char = text.encode("utf-8")
+            committed = _encode_record(_OP_SET, b"committed", b"ok", 1)
+            tail = _encode_record(_OP_SET, b"tail", char, 2)
+            full_end = len(committed) + len(tail)
+            expected = _state_after([committed]).state
+
+            for keep in self._cuts_inside(len(char)):
+                with self.subTest(case=label, keep=keep):
+                    directory = self._fresh("utf8trunc")
+                    wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                    self.assert_rc(wal.append(committed), 0, "append committed")
+                    self.assert_rc(wal.append(tail), 0, "append tail")
+                    self.sync_and_close(wal)
+
+                    # Drop the last `keep` bytes so the final character is split.
+                    with open(self._log(directory), "r+b") as fh:
+                        fh.truncate(full_end - keep)
+
+                    wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                    self.assert_recovered(
+                        wal, expected, 1, full_end, False,
+                        "mid-char truncation %s keep=%d" % (label, keep),
+                    )
+                    # The surviving fragment must not decode as a character.
+                    ok, _ = _safe_decode(char[: len(char) - keep])
+                    self.assertFalse(ok, "truncated char decoded without error")
+                    self.sync_and_close(wal)
+
+
+class TestUtf8Corruption(_Utf8Case):
+    """Malformed UTF-8 is contained: no ``UnicodeDecodeError`` escapes."""
+
+    FRAGMENTS = [
+        ("lone-continuation", b"\x80"),
+        ("overlong", b"\xc0\xaf"),
+        ("truncated-3byte", b"\xe4\xbd"),
+        ("truncated-4byte", b"\xf0\x9f"),
+        ("invalid-ff", b"\xff"),
+        ("invalid-fe", b"\xfe"),
+        # Flip a continuation byte's high bit so it is no longer 10xxxxxx.
+        ("bitflip-cjk", bytes([0xE4, 0xB8, 0xAD ^ 0x80])),
+        ("bitflip-cyrillic", bytes([0xD0, 0x9F ^ 0x80])),
+    ]
+
+    def test_framed_invalid_value_is_contained(self):
+        good_value = "你好".encode("utf-8")
+        for label, fragment in self.FRAGMENTS:
+            with self.subTest(case=label):
+                directory = self._fresh("utf8frame")
+                good = _encode_record(_OP_SET, b"good", good_value, 1)
+                bad = _encode_record(_OP_SET, b"bad", fragment, 2)
+
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                self.assert_rc(wal.append(good), 0, "append good")
+                self.assert_rc(wal.append(bad), 0, "append bad")
+                self.sync_and_close(wal)
+
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                rc, _presented, parser = self.replay_frames(wal)
+                self.assert_rc(rc, 0, "replay")
+                self.assertIsNone(parser.error, "framed record wrongly rejected")
+                self.assertFalse(parser.torn_tail, "framed record wrongly torn")
+                self.assertEqual(parser.state[b"good"], good_value, "good record lost")
+
+                ok_good, _ = _safe_decode(parser.state[b"good"])
+                self.assertTrue(ok_good, "valid value failed to decode")
+                ok_bad, err = _safe_decode(parser.state[b"bad"])
+                self.assertFalse(ok_bad, "malformed value decoded without error")
+                self.assertIsInstance(err, UnicodeDecodeError)
+                self.sync_and_close(wal)
+
+    def test_raw_malformed_tail_does_not_crash(self):
+        for label, fragment in self.FRAGMENTS:
+            with self.subTest(case=label):
+                directory = self._fresh("utf8raw")
+                records = [
+                    _encode_record(_OP_SET, b"g%d" % i, "值".encode("utf-8"), i)
+                    for i in range(3)
+                ]
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                for record in records:
+                    self.assert_rc(wal.append(record), 0, "append")
+                self.sync_and_close(wal)
+
+                # Corrupt the final record's header in place (within the
+                # replayed range) so the parser must reject the bad tail.
+                raw = bytearray(self._read_log(directory))
+                end = sum(len(record) for record in records)
+                start = end - len(records[-1])
+                raw[start:start + len(fragment)] = fragment
+                self._write_log(directory, bytes(raw))
+
+                wal = self._open_in(directory, max_file_size=1 << 16, ring_cache_size=0)
+                rc, _presented, parser = self.replay_frames(wal)
+                self.assert_rc(rc, 0, "replay")
+                self.assertTrue(
+                    parser.error is not None or parser.torn_tail,
+                    "corrupt tail was not flagged",
+                )
+                self.assertEqual(parser.state.get(b"g0"), "值".encode("utf-8"))
+                self.assertEqual(parser.state.get(b"g1"), "值".encode("utf-8"))
+                self.assertNotIn(b"g2", parser.state, "corrupt record was applied")
+                # Every committed prefix value must still decode cleanly.
+                for value in parser.state.values():
+                    ok, _ = _safe_decode(value)
+                    self.assertTrue(ok, "prefix value failed to decode")
+                self.sync_and_close(wal)
+
+
+# ---------------------------------------------------------------------------
+# Hard-crash, torn-write, and chaos disaster simulations (stdlib only)
+# ---------------------------------------------------------------------------
+
+_CHILD_FLAG = "--_wal_child"
+
+_DISASTER_POOL = [
+    ("zh-Hans", "你好，世界"),                                  # 3-byte CJK
+    ("zh-Hant", "繁體中文測試資料"),                            # 3-byte CJK
+    ("ru", "Привет, мир"),                                     # 2-byte Cyrillic
+    ("ru-long", "Съешь ещё этих мягких французских булок"),    # 2-byte Cyrillic
+    ("emoji", "\U0001F600\U0001F680\U0001F525"),               # 4-byte
+    ("ext-b", "\U00020000\U00020001\U00020002"),               # 4-byte CJK Ext-B
+    ("mixed", "abcПривет你好\U0001F600"),                      # mixed widths
+]
+
+
+def _disaster_record(seq, rng):
+    """Build one framed SET record with a deterministic multibyte payload."""
+    label, text = _DISASTER_POOL[rng.randrange(len(_DISASTER_POOL))]
+    key = ("k%04d:%s" % (seq, label)).encode("utf-8")
+    value = text.encode("utf-8")
+    return key, value, _encode_record(_OP_SET, key, value, seq)
+
+
+def _disaster_records(total, seed):
+    """Deterministic record stream shared by the parent and the child process."""
+    rng = random.Random(seed)
+    return [_disaster_record(i, rng) for i in range(total)]
+
+
+class _SimulatedCrash(RuntimeError):
+    """Raised to emulate an abrupt power loss in the middle of a write."""
+
+
+def _short_write_then_crash(path, data, keep):
+    """Write only ``keep`` bytes of ``data`` via ``os.write``, then crash.
+
+    Exercises the short-write / power-loss path with one-byte writes so a
+    multibyte UTF-8 sequence or a frame header can be split at any boundary.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        written = 0
+        while written < keep:
+            written += os.write(fd, data[written:written + 1])
+        raise _SimulatedCrash("power loss after %d of %d bytes" % (written, len(data)))
+    finally:
+        os.close(fd)
+
+
+def _crash(crash_mode):
+    if crash_mode == "kill":
+        try:
+            os.kill(os.getpid(), getattr(signal, "SIGKILL", 9))
+            return
+        except Exception:
+            pass
+    os._exit(1)
+
+
+def _child_main(args):
+    """Child process entry: append records, then die without close()/flush()."""
+    directory, lib_path = args[0], args[1]
+    crash_at, total, seed = int(args[2]), int(args[3]), int(args[4])
+    max_file_size, ring_cache_size = int(args[5]), int(args[6])
+    flush = bool(int(args[7]))
+    crash_mode = args[8] if len(args) > 8 else "exit"
+
+    lib = ctypes.CDLL(lib_path)
+    harness.bind(lib)
+    harness.LIB = lib
+    opts = harness.options(max_file_size=max_file_size, ring_cache_size=ring_cache_size)
+    handle = ctypes.c_void_p()
+    if lib.mwal_open(os.fsencode(directory), ctypes.byref(opts), ctypes.byref(handle)) != 0:
+        os._exit(2)
+
+    for i, (_key, _value, record) in enumerate(_disaster_records(total, seed)):
+        if i == crash_at:
+            _crash(crash_mode)  # abrupt death: no mwal_close, no atexit, no flush
+        buf = ctypes.create_string_buffer(record, len(record))
+        if lib.mwal_append(handle, ctypes.cast(buf, ctypes.c_void_p), len(record)) != 0:
+            os._exit(3)
+        if flush:
+            lib.mwal_sync(handle)
+            lib.mwal_sync_meta(handle)
+
+    lib.mwal_sync(handle)
+    lib.mwal_sync_meta(handle)
+    lib.mwal_close(handle)
+    os._exit(0)
+
+
+def _spawn_child(directory, crash_at, total, seed, max_file_size, ring_cache_size,
+                 flush, crash_mode="exit"):
+    cmd = [
+        sys.executable, os.path.abspath(__file__), _CHILD_FLAG,
+        str(directory), harness.LIB_PATH, str(crash_at), str(total), str(seed),
+        str(max_file_size), str(ring_cache_size), "1" if flush else "0", crash_mode,
+    ]
+    return subprocess.Popen(cmd)
+
+
+class TestDisasterProcessKill(_Utf8Case):
+    """SIGKILL/os._exit mid-stream: the parent recovers only flushed records."""
+
+    MAX = 1 << 16
+
+    def test_flushed_prefix_recovers_exactly(self):
+        total, crash_at, seed = 14, 8, 0x1234ABCD
+        directory = self._fresh("pkill_flush")
+        records = _disaster_records(total, seed)
+
+        proc = _spawn_child(directory, crash_at, total, seed, self.MAX, 0, True)
+        proc.wait(timeout=60)
+        self.assertEqual(proc.returncode, 1, "child must die via os._exit(1)")
+
+        wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=0)
+        rc, presented, parser = self.replay_frames(wal)
+        self.assert_rc(rc, 0, "replay")
+        expected = _state_after([r for _, _, r in records[:crash_at]]).state
+        self.assertEqual(parser.applied, crash_at, "only flushed records survive")
+        self.assertEqual(parser.state, expected, "flushed state mismatch")
+        self.assertIsNone(parser.error, "flushed prefix must be clean")
+        self.assertFalse(parser.torn_tail, "flushed prefix must not be torn")
+        self.assertEqual(len(presented), sum(len(r) for _, _, r in records[:crash_at]))
+        for value in parser.state.values():
+            ok, _ = _safe_decode(value)
+            self.assertTrue(ok, "flushed value is not valid UTF-8")
+        self.sync_and_close(wal)
+
+    def test_unflushed_writes_are_a_clean_prefix(self):
+        total, seed = 12, 0x0BADF00D
+        crash_at = total - 1  # crash before appending the final record
+        directory = self._fresh("pkill_noflush")
+        records = _disaster_records(total, seed)
+
+        proc = _spawn_child(directory, crash_at, total, seed, self.MAX, 0, False)
+        proc.wait(timeout=60)
+        self.assertEqual(proc.returncode, 1)
+
+        wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=0)
+        rc, _presented, parser = self.replay_frames(wal)
+        self.assert_rc(rc, 0, "replay")
+        applied = parser.applied
+        self.assertLessEqual(applied, total, "recovered more than was appended")
+        self.assertEqual(
+            parser.state,
+            _state_after([r for _, _, r in records[:applied]]).state,
+            "unflushed recovery is not a clean prefix",
+        )
+        self.assertIsNone(parser.error, "unflushed tail produced a parse error")
+        self.assertFalse(parser.torn_tail, "unflushed tail produced a torn frame")
+        for value in parser.state.values():
+            ok, _ = _safe_decode(value)
+            self.assertTrue(ok, "unflushed tail produced garbage (mojibake)")
+        self.sync_and_close(wal)
+
+
+class TestDisasterTornWrite(_Utf8Case):
+    """Short write + crash at every byte of the final frame (header & payload)."""
+
+    MAX = 1 << 16
+
+    def test_short_write_then_crash_at_every_byte(self):
+        seed = 0x0FF1CE
+        records = _disaster_records(3, seed)
+        directory = self._fresh("torn")
+
+        wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=0)
+        for _key, _value, record in records:
+            self.assert_rc(wal.append(record), 0, "append")
+        self.assert_rc(harness.LIB.mwal_sync(wal.handle), 0, "sync")
+        self.assert_rc(harness.LIB.mwal_sync_meta(wal.handle), 0, "sync_meta")
+        self.sync_and_close(wal)
+
+        raw = self._read_log(directory)
+        end = sum(len(r) for _, _, r in records)
+        last_start = end - len(records[-1][2])
+
+        for cut in range(last_start, end):
+            with self.subTest(cut=cut):
+                with self.assertRaises(_SimulatedCrash):
+                    _short_write_then_crash(self._log(directory), raw, cut)
+                self.assertEqual(os.path.getsize(self._log(directory)), cut)
+
+                wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=0)
+                rc, _presented, parser = self.replay_frames(wal)
+                self.assert_rc(rc, 0, "replay")
+
+                kept, acc = 0, 0
+                for _key, _value, record in records:
+                    if acc + len(record) <= cut:
+                        acc += len(record)
+                        kept += 1
+                    else:
+                        break
+                self.assertEqual(parser.applied, kept, "cut=%d" % cut)
+                self.assertEqual(
+                    parser.state,
+                    _state_after([r for _, _, r in records[:kept]]).state,
+                    "cut=%d" % cut,
+                )
+                for value in parser.state.values():
+                    ok, _ = _safe_decode(value)
+                    self.assertTrue(ok, "cut=%d produced mojibake" % cut)
+                self.sync_and_close(wal)
+
+
+class TestDisasterChaosLoop(_Utf8Case):
+    """Seeded crash-recover-append fuzz with truncation, bit-flips, and garbage."""
+
+    MAX = 1 << 16
+    STEPS = 140
+
+    def _check(self, wal, records, expect_clean, context):
+        expected = _state_after([r for _, _, r in records]).state
+        for attempt in (1, 2):  # idempotent replay
+            rc, _presented, parser = self.replay_frames(wal)
+            self.assert_rc(rc, 0, "%s rc#%d" % (context, attempt))
+            self.assertEqual(parser.applied, len(records), "%s applied#%d" % (context, attempt))
+            self.assertEqual(parser.state, expected, "%s state#%d" % (context, attempt))
+            if expect_clean:
+                self.assertIsNone(parser.error, "%s err#%d" % (context, attempt))
+                self.assertFalse(parser.torn_tail, "%s torn#%d" % (context, attempt))
+            for value in parser.state.values():
+                ok, _ = _safe_decode(value)
+                self.assertTrue(ok, "%s decode#%d" % (context, attempt))
+
+    def test_seeded_chaos_cycles(self):
+        seed = 0x5EEDC0DE
+        rng = random.Random(seed)
+        ring = 64
+        directory = self._fresh("chaos")
+        wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=ring)
+        records, seq = [], 0
+
+        for step in range(self.STEPS):
+            draw = rng.random()
+            committed_end = sum(len(r) for _, _, r in records)
+
+            if draw < 0.5 or not records:
+                key, value, record = _disaster_record(seq, rng)
+                self.assert_rc(wal.append(record), 0, "step %d append" % step)
+                self.assert_rc(harness.LIB.mwal_sync(wal.handle), 0, "step %d sync" % step)
+                self.assert_rc(harness.LIB.mwal_sync_meta(wal.handle), 0, "step %d sync_meta" % step)
+                records.append((key, value, record))
+                seq += 1
+                self._check(wal, records, True, "step %d append" % step)
+
+            elif draw < 0.62:
+                self._check(wal, records, True, "step %d pre-restart" % step)
+                self.sync_and_close(wal)
+                wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=ring)
+                self._check(wal, records, True, "step %d restart" % step)
+
+            elif draw < 0.74 and len(records) >= 2:
+                idx = rng.randrange(1, len(records))
+                keep = sum(len(r) for _, _, r in records[:idx])
+                self.sync_and_close(wal)
+                with open(self._log(directory), "r+b") as fh:
+                    fh.truncate(keep)
+                wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=ring)
+                self._check(wal, records[:idx], False, "step %d trunc" % step)
+                self.assert_rc(harness.LIB.mwal_reset(wal.handle, 0, 0), 0, "step %d reset" % step)
+                self.assert_rc(harness.LIB.mwal_sync_meta(wal.handle), 0, "step %d sync_meta" % step)
+                records = []
+
+            elif draw < 0.84 and records:
+                self.sync_and_close(wal)
+                raw = bytearray(self._read_log(directory))
+                pos = committed_end - 1 - rng.randrange(min(8, committed_end))
+                raw[pos] ^= 1 << rng.randrange(8)
+                self._write_log(directory, bytes(raw))
+                wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=ring)
+                self._check(wal, records[:-1], False, "step %d bitflip" % step)
+                self.assert_rc(harness.LIB.mwal_reset(wal.handle, 0, 0), 0, "step %d reset" % step)
+                self.assert_rc(harness.LIB.mwal_sync_meta(wal.handle), 0, "step %d sync_meta" % step)
+                records = []
+
+            elif draw < 0.92:
+                self.sync_and_close(wal)
+                raw = bytearray(self._read_log(directory))
+                for j in range(rng.randrange(1, 16)):
+                    if committed_end + j < len(raw):
+                        raw[committed_end + j] = rng.randrange(256)
+                self._write_log(directory, bytes(raw))
+                wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=ring)
+                self._check(wal, records, True, "step %d garbage" % step)
+
+            else:
+                self.sync_and_close(wal)
+                raw = bytearray(self._read_log(directory))
+                start = committed_end + rng.randrange(0, 32)
+                for j in range(start, min(start + 32, len(raw))):
+                    raw[j] = 0
+                self._write_log(directory, bytes(raw))
+                wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=ring)
+                self._check(wal, records, True, "step %d zerofill" % step)
+
+        self.sync_and_close(wal)
+
+
+class TestDisasterConsistency(_Utf8Case):
+    """Idempotent replay, garbage-free tail, and safe append after recovery."""
+
+    MAX = 1 << 16
+
+    def test_idempotent_and_append_after_garbage(self):
+        seed = 0xC0FFEE
+        records = _disaster_records(4, seed)
+        directory = self._fresh("consist")
+
+        wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=0)
+        for _key, _value, record in records:
+            self.assert_rc(wal.append(record), 0, "append")
+        self.assert_rc(harness.LIB.mwal_sync(wal.handle), 0, "sync")
+        self.assert_rc(harness.LIB.mwal_sync_meta(wal.handle), 0, "sync_meta")
+        self.sync_and_close(wal)
+
+        wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=0)
+        expected = _state_after([r for _, _, r in records]).state
+        for attempt in (1, 2, 3):
+            rc, _presented, parser = self.replay_frames(wal)
+            self.assert_rc(rc, 0, "idempotent rc#%d" % attempt)
+            self.assertEqual(parser.applied, len(records), "idempotent applied#%d" % attempt)
+            self.assertEqual(parser.state, expected, "idempotent state#%d" % attempt)
+            self.assertIsNone(parser.error)
+            self.assertFalse(parser.torn_tail)
+
+        # Trailing garbage in the preallocation area must be ignored.
+        self.sync_and_close(wal)
+        raw = bytearray(self._read_log(directory))
+        end = sum(len(r) for _, _, r in records)
+        for j in range(32):
+            raw[end + j] = 0xFF
+        self._write_log(directory, bytes(raw))
+
+        wal = self._open_in(directory, max_file_size=self.MAX, ring_cache_size=0)
+        rc, _presented, parser = self.replay_frames(wal)
+        self.assert_rc(rc, 0, "garbage replay")
+        self.assertEqual(parser.applied, len(records), "garbage was ingested")
+        self.assertEqual(parser.state, expected)
+
+        # A new multibyte append after garbage recovery must frame cleanly.
+        key, value, record = _disaster_record(99, random.Random(seed))
+        self.assert_rc(wal.append(record), 0, "append after garbage")
+        self.assert_rc(harness.LIB.mwal_sync(wal.handle), 0, "sync")
+        self.assert_rc(harness.LIB.mwal_sync_meta(wal.handle), 0, "sync_meta")
+        records2 = records + [(key, value, record)]
+
+        rc, _presented, parser = self.replay_frames(wal)
+        self.assert_rc(rc, 0, "post-append replay")
+        self.assertEqual(parser.applied, len(records2), "post-append applied")
+        self.assertEqual(parser.state, _state_after([r for _, _, r in records2]).state)
+        self.assertIsNone(parser.error)
+        for value in parser.state.values():
+            ok, _ = _safe_decode(value)
+            self.assertTrue(ok, "post-append value is not valid UTF-8")
+        self.sync_and_close(wal)
+
+
+# ---------------------------------------------------------------------------
 # Standalone CLI that reuses test_mwal's build/compiler machinery
 # ---------------------------------------------------------------------------
 
@@ -944,7 +1558,10 @@ def parse_args(argv):
 
 def main(argv=None):
     global _ARGS
-    _ARGS = parse_args(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == _CHILD_FLAG:
+        return _child_main(argv[1:])
+    _ARGS = parse_args(argv)
 
     print("mwal recovery/data-fidelity test suite")
     print("  python   :", sys.version.split()[0])
