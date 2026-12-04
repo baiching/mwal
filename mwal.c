@@ -284,10 +284,15 @@ static inline void* mwal_mmap_ro(int fd, size_t len) {
 #include "mwal.h"
 
 #define MWAL_META_SIZE 1024
+#define MWAL_META_MAGIC 0X4D57414C4D455441ULL /* MWALMETA */
+#define MWAL_FORMAT_VER 1ULL
 
 
 typedef struct mwal_meta_t
 {
+    uint64_t magic; 
+    uint64_t version;
+
     uint64_t log_start_offset;
     uint64_t log_end_offset;
     uint64_t log_file_pos;
@@ -302,8 +307,8 @@ struct mwal_t
     int fd;
     void* mmap_buf;
     char* ring_cache;
-    size_t ring_cache_start_offset;
-    size_t ring_cache_idx;
+    uint64_t ring_cache_start_offset;
+    uint64_t ring_cache_idx;
     time_t last_replay_time;
 };
 
