@@ -326,6 +326,14 @@ static uint32_t mwal_crc32_bytes(const void* data, size_t len) {
 
     return ~crc;
 }
+static uint64_t mwal_meta_cksm(const mwal_meta_t* meta) {
+    mwal_meta_t copy;
+    memset(&copy, 0, sizeof(copy));
+    memcpy(&copy, meta, sizeof(copy));
+    copy.cksm = 0ULL;
+
+    return (uint64_t)mwal_crc32_bytes(&copy, sizeof(copy));
+}
 mwal_options_t* mwal_options_create(void)
 {
     mwal_options_t* options = calloc(1, sizeof(mwal_options_t)); /* allocates and automatically zeros the block */
