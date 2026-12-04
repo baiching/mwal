@@ -326,6 +326,7 @@ static uint32_t mwal_crc32_bytes(const void* data, size_t len) {
 
     return ~crc;
 }
+
 static uint64_t mwal_meta_cksm(const mwal_meta_t* meta) {
     mwal_meta_t copy;
     memset(&copy, 0, sizeof(copy));

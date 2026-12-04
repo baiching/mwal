@@ -16,6 +16,8 @@ typedef struct mwal_t mwal_t;
 #define MWAL_ERR_MISMATCH_LOG_SIZE  -103
 #define MWAL_ERR_INVALID_OFFSET		-104
 #define MWAL_ERR_INVALID_ARG		-105
+#define MWAL_ERR_CORRUPT_META		-106
+#define MWAL_ERR_UNSUPPORTED_VER	-107
 
 /* 
 * Function pointer type for a custom rolling checksum callback.
