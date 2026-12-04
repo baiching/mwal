@@ -312,6 +312,20 @@ struct mwal_t
     time_t last_replay_time;
 };
 
+static uint32_t mwal_crc32_bytes(const void* data, size_t len) {
+    const uint8_t* bytes = (const uint8_t*)data;
+    uint32_t crc = 0xFFFFFFFFu;
+
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint32_t)bytes[i];
+        for (int bit = 0; bit < 8; bit++) {
+            uint32_t mask = (uint32_t)-(int32_t)(crc & 1u);
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+
+    return ~crc;
+}
 mwal_options_t* mwal_options_create(void)
 {
     mwal_options_t* options = calloc(1, sizeof(mwal_options_t)); /* allocates and automatically zeros the block */
