@@ -334,6 +334,29 @@ static uint64_t mwal_meta_cksm(const mwal_meta_t* meta) {
 
     return (uint64_t)mwal_crc32_bytes(&copy, sizeof(copy));
 }
+
+static int mwal_meta_verify(mwal_meta_t* meta) {
+    if (meta == NULL) {
+        return MWAL_ERR_INVALID_ARG;
+    }
+
+    if (meta->magic != MWAL_META_MAGIC) {
+        return MWAL_ERR_CORRUPT_META;
+    }
+    if (meta->version != MWAL_FORMAT_VER) {
+        return MWAL_ERR_UNSUPPORTED_VER;
+    }
+
+    uint64_t expected = mwal_meta_cksm(meta);
+
+    if (meta->cksm != expected)
+    {
+        return MWAL_ERR_CORRUPT_META;
+    }
+
+    return 0;
+}
+
 mwal_options_t* mwal_options_create(void)
 {
     mwal_options_t* options = calloc(1, sizeof(mwal_options_t)); /* allocates and automatically zeros the block */
