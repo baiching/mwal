@@ -1,4 +1,4 @@
-﻿#include <stdio.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <stddef.h>
@@ -19,6 +19,8 @@
 #include <io.h>
 #include <direct.h>
 #include <share.h> /* Provides _SH_DENYNO */
+
+#define MWAL_PATH_SEP  "\\"
 
 /* Flags & Permissions */
 #define MWAL_O_RDONLY   (_O_RDONLY | _O_BINARY) /* Read-only + binary mode (no CRLF translation) */
@@ -231,6 +233,8 @@ static inline void* mwal_mmap_ro(int fd, size_t len) {
 #include <sys/mman.h>
 #include <unistd.h>
 
+#define MWAL_PATH_SEP  "/"
+
 /* Flags & Permissions */
 #define MWAL_O_RDONLY   O_RDONLY
 #define MWAL_O_WRONLY   O_WRONLY
@@ -343,12 +347,12 @@ static int open_wal_logfile(mwal_t* wal)
     
     if (wal->options.log_prefix != NULL) /* Build the log file path using the custom prefix if one was configured. */
     {
-        sprintf(file_path, "%s/%s.mwal.log", wal->dir, wal->options.log_prefix);
+        sprintf(file_path, "%s" MWAL_PATH_SEP "%s.mwal.log", wal->dir, wal->options.log_prefix);
     }
     /* Otherwise, fall back to the default "swal.log" filename. */
     else 
     {
-        sprintf(file_path, "%s/mwal.log", wal->dir);
+        sprintf(file_path, "%s" MWAL_PATH_SEP "mwal.log", wal->dir);
     }
 
     int mode = MWAL_O_CREAT | MWAL_O_RDWR, permission = MWAL_PERM_RW; /* Configure flags to create/open the file for binary read/write with owner permissions. */
@@ -369,7 +373,7 @@ static int open_wal_logfile(mwal_t* wal)
     mwal_sys_fstat(fd, &file_st);
 
     /* Pre-allocate the file up to max_file_size if it is smaller than expected. */
-    if ((uint64_t)file_st.st_size < wal->options.max_file_size && (uint64_t)file_st.st_size < wal->meta->log_end_offset)
+    if ((uint64_t)file_st.st_size < wal->options.max_file_size || wal->meta->log_end_offset == 0)
     {
         /* Extend the file size on disk; close and fail if disk space allocation fails. */
         if (mwal_ftruncate(fd, wal->options.max_file_size) < 0)
@@ -424,11 +428,11 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
 
     if (options->log_prefix != NULL)
     {
-        sprintf(meta_path, "%s/%s.mwal.meta", dir, options->log_prefix);
+        sprintf(meta_path, "%s" MWAL_PATH_SEP "%s.mwal.meta", dir, options->log_prefix);
     }
     else
     {
-        sprintf(meta_path, "%s/mwal.meta", dir);
+        sprintf(meta_path, "%s" MWAL_PATH_SEP "mwal.meta", dir);
     }
 
     int mode = MWAL_O_RDWR, permission = MWAL_PERM_RW;
@@ -653,7 +657,7 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
 
     if (offset < wal->meta->log_start_offset || offset > wal->meta->log_end_offset)
     {
-        return -1;
+        return MWAL_ERR_INVALID_OFFSET;
     }
 
     size_t total = wal->meta->log_end_offset - offset;

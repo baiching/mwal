@@ -1,4 +1,4 @@
-﻿#ifndef __MWAL__
+#ifndef __MWAL__
 #define __MWAL__
 
 #include <stdint.h>
