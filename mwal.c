@@ -545,9 +545,26 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         return MWAL_ERR_META_OPEN_FAIL;
     }
 
-    
+    /* if the file fresh, we initialize fresh values */
+    if (isNewMeta) { 
+        memset(_meta, 0, meta_want);
     _meta->magic = MWAL_META_MAGIC;
     _meta->version = MWAL_FORMAT_VER;
+        _meta->cksm_meta = mwal_meta_cksm(_meta);
+    }
+    else {
+        /* if the file is already open we verify the meta first */
+        /* if it fails meta is corrupted and function returns */
+        int vrfy = mwal_meta_verify(_meta);
+
+        if (vrfy < 0)
+        {
+            mwal_munmap(_meta, meta_want);
+            free(wal_log->dir);
+            free(wal_log);
+            return vrfy;
+        }
+    }
 
     wal_log->meta = _meta;
     wal_log->options = *options;
