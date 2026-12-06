@@ -743,6 +743,13 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
         return MWAL_ERR_INVALID_OFFSET;
     }
 
+    /* checking meta file isn't corrupted */
+    int vrfy = mwal_meta_verify(wal->meta);
+
+    if (vrfy < 0) {
+        return vrfy;
+    }
+
     size_t total = wal->meta->log_end_offset - offset;
     wal->last_replay_time = time(NULL);
 
