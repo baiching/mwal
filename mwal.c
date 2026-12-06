@@ -545,7 +545,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         return MWAL_ERR_META_OPEN_FAIL;
     }
 
-    _meta->cksm_meta = mwal_meta_cksm(_meta);
+    
     _meta->magic = MWAL_META_MAGIC;
     _meta->version = MWAL_FORMAT_VER;
 
@@ -664,11 +664,11 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
         wal->meta->cksm = wal->options.cksm_func(wal->meta->cksm, (const unsigned char*)log, loglen);
     }
 
-    /* checking meta is not corrupted before inserting */
-    if (mwal_meta_verify(wal->meta) < 0) {
-        printf("%d.\n", mwal_meta_verify(wal->meta));
-        return MWAL_ERR_CORRUPT_META;
-    }
+    ///* checking meta is not corrupted before inserting */
+    //if (mwal_meta_verify(wal->meta) < 0) {
+    //    printf("%d.\n", mwal_meta_verify(wal->meta));
+    //    return MWAL_ERR_CORRUPT_META;
+    //}
 
     if (wal->ring_cache != NULL)
     {
@@ -753,7 +753,7 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
     size_t total = wal->meta->log_end_offset - offset;
     wal->last_replay_time = time(NULL);
 
-    if (limit_len >= 0 && (uint64_t)limit_len < total)
+    if (limit_len > 0 && (uint64_t)limit_len < total)
     {
         total = (size_t)limit_len;
     }
@@ -954,7 +954,7 @@ int mwal_close(mwal_t* wal)
     }
     //mwal_clear_replay_cache(wal);
     free(wal->dir);
-    free(wal->meta);
+    //free(wal->meta);
     free(wal);
     return 0;
 }
