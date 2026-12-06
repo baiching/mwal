@@ -403,10 +403,10 @@ static int open_wal_logfile(mwal_t* wal)
     {
         sprintf(file_path, "%s" MWAL_PATH_SEP "%s.mwal.log", wal->dir, wal->options.log_prefix);
     }
-    /* Otherwise, fall back to the default "swal.log" filename. */
+    /* Otherwise, fall back to the default "mwal.wal" filename. */
     else 
     {
-        sprintf(file_path, "%s" MWAL_PATH_SEP "mwal.log", wal->dir);
+        sprintf(file_path, "%s" MWAL_PATH_SEP "mwal.wal", wal->dir);
     }
 
     int mode = MWAL_O_CREAT | MWAL_O_RDWR, permission = MWAL_PERM_RW; /* Configure flags to create/open the file for binary read/write with owner permissions. */
@@ -516,6 +516,8 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         return MWAL_ERR_META_OPEN_FAIL;
     }
 
+    int isNewMeta = (meta_st.st_size == 0);     /* checking if a file already exists */
+
     uint64_t meta_want = (uint64_t)options->user_meta_size + MWAL_META_SIZE;
     if ((uint64_t)meta_st.st_size < meta_want)
     {
@@ -527,15 +529,8 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
             return MWAL_ERR_META_OPEN_FAIL;
         }
     }
-
-    mwal_meta_t* _meta = calloc(1, sizeof(mwal_meta_t));
-
-    if (_meta == NULL) {
-        printf("yes.\n");
-        return MWAL_ERR_CALLOC_FAIL;
-    }
      
-    _meta = (mwal_meta_t*)mwal_mmap_rw(meta_fd, options->user_meta_size + MWAL_META_SIZE);
+    mwal_meta_t* _meta = (mwal_meta_t*)mwal_mmap_rw(meta_fd, options->user_meta_size + MWAL_META_SIZE);
     mwal_sys_close(meta_fd);
 
     if (_meta == NULL)
@@ -548,8 +543,8 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     /* if the file fresh, we initialize fresh values */
     if (isNewMeta) { 
         memset(_meta, 0, meta_want);
-    _meta->magic = MWAL_META_MAGIC;
-    _meta->version = MWAL_FORMAT_VER;
+        _meta->magic = MWAL_META_MAGIC;
+        _meta->version = MWAL_FORMAT_VER;
         _meta->cksm_meta = mwal_meta_cksm(_meta);
     }
     else {
@@ -595,6 +590,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         wal_log->ring_cache_idx = 0;
         wal_log->ring_cache_start_offset = _meta->log_end_offset;
     }
+
     *wal = wal_log;
     _meta->cksm_meta = mwal_meta_cksm(_meta); // added
     assert(mwal_meta_cksm(wal_log->meta) == _meta->cksm_meta);
@@ -716,6 +712,7 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
             wal->ring_cache_start_offset = wal->meta->log_end_offset - wal->options.ring_cache_size;
         }
     }
+
     wal->meta->cksm_meta = mwal_meta_cksm(wal->meta);
     return 0;
 }
@@ -886,6 +883,7 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
             free(tmp);
         }
     }
+
     return 0;
 }
 
@@ -901,6 +899,7 @@ int mwal_clear_replay_cache(mwal_t* wal)
         wal->mmap_buf = NULL;
         return 1;
     }
+
     return 0;
 }
 
@@ -928,6 +927,7 @@ int mwal_reset(mwal_t* wal, size_t offset, uint64_t cksm)
     {
         mwal_sys_lseek(wal->fd, wal->meta->log_file_pos, SEEK_SET);
     }
+
     wal->meta->cksm_meta = mwal_meta_cksm(wal->meta);
     return 0;
 }
