@@ -911,7 +911,7 @@ int mwal_reset(mwal_t* wal, size_t offset, uint64_t cksm)
     {
         mwal_sys_lseek(wal->fd, wal->meta->log_file_pos, SEEK_SET);
     }
-
+    wal->meta->cksm_meta = mwal_meta_cksm(wal->meta);
     return 0;
 }
 
