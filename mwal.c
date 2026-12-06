@@ -579,6 +579,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         wal_log->ring_cache_start_offset = _meta->log_end_offset;
     }
     *wal = wal_log;
+    _meta->cksm_meta = mwal_meta_cksm(_meta); // added
     assert(mwal_meta_cksm(wal_log->meta) == _meta->cksm_meta);
     //free(_meta);  
     return 0;
