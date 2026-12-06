@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <time.h>
+#include <assert.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -297,6 +298,8 @@ typedef struct mwal_meta_t
     uint64_t log_end_offset;
     uint64_t log_file_pos;
     uint64_t cksm;
+
+    uint64_t cksm_meta;             /* for meta corruption */
 } mwal_meta_t;
 
 struct mwal_t
@@ -331,7 +334,7 @@ static uint64_t mwal_meta_cksm(const mwal_meta_t* meta) {
     mwal_meta_t copy;
     memset(&copy, 0, sizeof(copy));
     memcpy(&copy, meta, sizeof(copy));
-    copy.cksm = 0ULL;
+    copy.cksm_meta = 0ULL;
 
     return (uint64_t)mwal_crc32_bytes(&copy, sizeof(copy));
 }
@@ -350,7 +353,7 @@ static int mwal_meta_verify(mwal_meta_t* meta) {
 
     uint64_t expected = mwal_meta_cksm(meta);
 
-    if (meta->cksm != expected)
+    if (meta->cksm_meta != expected)
     {
         return MWAL_ERR_CORRUPT_META;
     }
@@ -525,25 +528,37 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
         }
     }
 
-    mwal_meta_t* meta = (mwal_meta_t*)mwal_mmap_rw(meta_fd, options->user_meta_size + MWAL_META_SIZE);
+    mwal_meta_t* _meta = calloc(1, sizeof(mwal_meta_t));
+
+    if (_meta == NULL) {
+        printf("yes.\n");
+        return MWAL_ERR_CALLOC_FAIL;
+    }
+     
+    _meta = (mwal_meta_t*)mwal_mmap_rw(meta_fd, options->user_meta_size + MWAL_META_SIZE);
     mwal_sys_close(meta_fd);
 
-    if (meta == NULL)
+    if (_meta == NULL)
     {
         free(wal_log->dir);
         free(wal_log);
         return MWAL_ERR_META_OPEN_FAIL;
     }
 
-    wal_log->meta = meta;
+    _meta->cksm_meta = mwal_meta_cksm(_meta);
+    _meta->magic = MWAL_META_MAGIC;
+    _meta->version = MWAL_FORMAT_VER;
+
+    wal_log->meta = _meta;
     wal_log->options = *options;
 
     int err = open_wal_logfile(wal_log);
-
+    
     if (err != 0)
     {
         mwal_munmap(wal_log->meta, options->user_meta_size + MWAL_META_SIZE);
         free(wal_log->dir);
+        free(wal_log->meta);
         free(wal_log);
         return err;
     }
@@ -556,13 +571,16 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
             mwal_sys_close(wal_log->fd);
             mwal_munmap(wal_log->meta, options->user_meta_size + MWAL_META_SIZE);
             free(wal_log->dir);
+            free(wal_log->meta);
             free(wal_log);
             return MWAL_ERR_CALLOC_FAIL;
         }
         wal_log->ring_cache_idx = 0;
-        wal_log->ring_cache_start_offset = meta->log_end_offset;
+        wal_log->ring_cache_start_offset = _meta->log_end_offset;
     }
     *wal = wal_log;
+    assert(mwal_meta_cksm(wal_log->meta) == _meta->cksm_meta);
+    //free(_meta);  
     return 0;
 }
 
@@ -591,6 +609,12 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
     if (wal->options.max_file_size == 0)
     {
         return MWAL_ERR_INVALID_ARG;
+    }
+
+    /* checking meta is not corrupted before inserting */
+    if (mwal_meta_verify(wal->meta) < 0) {
+        printf("%d.\n", mwal_meta_verify(wal->meta));
+        return MWAL_ERR_CORRUPT_META;
     }
 
     const char* p = (const char*)log;
@@ -639,6 +663,12 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
         wal->meta->cksm = wal->options.cksm_func(wal->meta->cksm, (const unsigned char*)log, loglen);
     }
 
+    /* checking meta is not corrupted before inserting */
+    if (mwal_meta_verify(wal->meta) < 0) {
+        printf("%d.\n", mwal_meta_verify(wal->meta));
+        return MWAL_ERR_CORRUPT_META;
+    }
+
     if (wal->ring_cache != NULL)
     {
         size_t len = loglen;
@@ -668,6 +698,7 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
             wal->ring_cache_start_offset = wal->meta->log_end_offset - wal->options.ring_cache_size;
         }
     }
+    wal->meta->cksm_meta = mwal_meta_cksm(wal->meta);
     return 0;
 }
 
@@ -915,6 +946,7 @@ int mwal_close(mwal_t* wal)
     }
     //mwal_clear_replay_cache(wal);
     free(wal->dir);
+    free(wal->meta);
     free(wal);
     return 0;
 }
