@@ -157,7 +157,7 @@ int main(void)
     {
         char tmp[1024];
         int len = snprintf(tmp, sizeof(tmp), "set %010d %010d", i, i);
-        if (mwal_append(wal, tmp, (size_t)len) != 0)
+        if (mwal_append(wal, tmp, (size_t)len) < 0)
         {
             printf("mwal_append failed at i=%d\n", i);
             break;

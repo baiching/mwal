@@ -363,3 +363,4 @@ MigrationBackup/
 FodyWeavers.xsd
 /CMakePresets.json
 /AGENTS.md
+/.mwal.c.kate-swp

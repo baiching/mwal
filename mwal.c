@@ -570,7 +570,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     {
         mwal_munmap(wal_log->meta, options->user_meta_size + MWAL_META_SIZE);
         free(wal_log->dir);
-        free(wal_log->meta);
+        //free(wal_log->meta);
         free(wal_log);
         return err;
     }
@@ -583,7 +583,7 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
             mwal_sys_close(wal_log->fd);
             mwal_munmap(wal_log->meta, options->user_meta_size + MWAL_META_SIZE);
             free(wal_log->dir);
-            free(wal_log->meta);
+            //free(wal_log->meta);
             free(wal_log);
             return MWAL_ERR_CALLOC_FAIL;
         }
@@ -808,6 +808,12 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
                     {
                         func(wal->ring_cache, hlen, data);
                     }
+
+                    /* if tlen is less then consumed, there will be underflow */
+                    else if (consumed > tlen) {
+                        return MWAL_ERR_INVALID_ARG;
+                    }
+
                     else
                     {
                         size_t rem_len = tlen - consumed + hlen;
