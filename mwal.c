@@ -1,3 +1,9 @@
+/* Feature-test macros must precede every system header. With -std=c11 glibc
+ * declares none of ftruncate/strdup/fdatasync unless a POSIX level is requested. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_DEFAULT_SOURCE) && !defined(_GNU_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -9,7 +15,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <time.h>
-#include <assert.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -364,6 +369,9 @@ static int mwal_meta_verify(mwal_meta_t* meta) {
 mwal_options_t* mwal_options_create(void)
 {
     mwal_options_t* options = calloc(1, sizeof(mwal_options_t)); /* allocates and automatically zeros the block */
+    
+    if (options == NULL) return NULL;
+    
     options->create_ifNotExist = 1; /* Enables the flag to create the WAL file automatically if it does not already exist */
     options->max_file_size = 1 * 1024 * 1024 * 1024LL;  /* Sets the maximum WAL file size to 1 GiB (1,073,741,824 bytes); 'LL' ensures 64-bit math to prevent overflow */
     options->user_meta_size = 0;
@@ -403,10 +411,10 @@ static int open_wal_logfile(mwal_t* wal)
     {
         sprintf(file_path, "%s" MWAL_PATH_SEP "%s.mwal.log", wal->dir, wal->options.log_prefix);
     }
-    /* Otherwise, fall back to the default "mwal.wal" filename. */
+    /* Otherwise, fall back to the default "mwal.log" filename. */
     else 
     {
-        sprintf(file_path, "%s" MWAL_PATH_SEP "mwal.wal", wal->dir);
+        sprintf(file_path, "%s" MWAL_PATH_SEP "mwal.log", wal->dir);
     }
 
     int mode = MWAL_O_CREAT | MWAL_O_RDWR, permission = MWAL_PERM_RW; /* Configure flags to create/open the file for binary read/write with owner permissions. */
@@ -427,7 +435,7 @@ static int open_wal_logfile(mwal_t* wal)
     mwal_sys_fstat(fd, &file_st);
 
     /* Pre-allocate the file up to max_file_size if it is smaller than expected. */
-    if ((uint64_t)file_st.st_size < wal->options.max_file_size || wal->meta->log_end_offset == 0)
+    if ((uint64_t)file_st.st_size < wal->options.max_file_size)
     {
         /* Extend the file size on disk; close and fail if disk space allocation fails. */
         if (mwal_ftruncate(fd, wal->options.max_file_size) < 0)
@@ -570,7 +578,6 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     {
         mwal_munmap(wal_log->meta, options->user_meta_size + MWAL_META_SIZE);
         free(wal_log->dir);
-        //free(wal_log->meta);
         free(wal_log);
         return err;
     }
@@ -592,8 +599,6 @@ int mwal_open(const char* dir, const mwal_options_t* options, mwal_t** wal)
     }
 
     *wal = wal_log;
-    _meta->cksm_meta = mwal_meta_cksm(_meta); // added
-    assert(mwal_meta_cksm(wal_log->meta) == _meta->cksm_meta);
     //free(_meta);  
     return 0;
 }
@@ -626,9 +631,11 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
     }
 
     /* checking meta is not corrupted before inserting */
-    if (mwal_meta_verify(wal->meta) < 0) {
-        printf("%d.\n", mwal_meta_verify(wal->meta));
-        return MWAL_ERR_CORRUPT_META;
+    {
+        int vrfy = mwal_meta_verify(wal->meta);
+        if (vrfy < 0) {
+            return vrfy;
+        }
     }
 
     const char* p = (const char*)log;
@@ -676,12 +683,6 @@ int mwal_append(mwal_t* wal, const void* log, size_t loglen)
     {
         wal->meta->cksm = wal->options.cksm_func(wal->meta->cksm, (const unsigned char*)log, loglen);
     }
-
-    ///* checking meta is not corrupted before inserting */
-    //if (mwal_meta_verify(wal->meta) < 0) {
-    //    printf("%d.\n", mwal_meta_verify(wal->meta));
-    //    return MWAL_ERR_CORRUPT_META;
-    //}
 
     if (wal->ring_cache != NULL)
     {
@@ -767,7 +768,7 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
     size_t total = wal->meta->log_end_offset - offset;
     wal->last_replay_time = time(NULL);
 
-    if (limit_len > 0 && (uint64_t)limit_len < total)
+    if (limit_len >= 0 && (uint64_t)limit_len < total)
     {
         total = (size_t)limit_len;
     }
@@ -870,6 +871,10 @@ int mwal_replay(mwal_t* wal, size_t offset, int64_t limit_len, mwal_replay_logfu
         if (consumed == tlen)
         {
             func(wal->mmap_buf, hlen, data);
+        }
+        else if (consumed > tlen)
+        {
+            return MWAL_ERR_INVALID_ARG;
         }
         else
         {
@@ -977,7 +982,6 @@ int mwal_close(mwal_t* wal)
     }
     //mwal_clear_replay_cache(wal);
     free(wal->dir);
-    //free(wal->meta);
     free(wal);
     return 0;
 }
