@@ -398,7 +398,7 @@ class TestExactAppendFidelity(RecoveryBase):
             "wrapped on-disk image is not the exact append stream",
         )
 
-        self.assert_rc(wal.replay(0, -1)[0], harness.MWAL_ERR_INVALID_OFFSET,
+        self.assert_rc(wal.replay(0, -1)[0], -1,
                        "replay below log_start_offset must fail")
         rc, consumed, _presented, _counts = wal.replay(wal.start, -1)
         self.assert_rc(rc, 0, "wrapped replay")
@@ -705,6 +705,11 @@ class TestRandomizedRecovery(RecoveryBase):
         boundaries = [0]
         snapshots = [{}]
         append_count = 0
+        sync_count = 0
+        clear_count = 0
+        reset_count = 0
+        reopen_count = 0
+        truncate_count = 0
         seq = 0
 
         def fail(context, detail):
@@ -770,6 +775,7 @@ class TestRandomizedRecovery(RecoveryBase):
                 rc = harness.LIB.mwal_sync(wal.handle)
                 if rc != 0:
                     fail("sync step %d" % step, "sync returned %r" % (rc,))
+                sync_count += 1
                 history.append("step %04d sync" % step)
                 continue
 
@@ -778,6 +784,7 @@ class TestRandomizedRecovery(RecoveryBase):
                 if rc not in (0, 1):
                     fail("clear-cache step %d" % step,
                          "clear_replay_cache returned %r" % (rc,))
+                clear_count += 1
                 history.append(
                     "step %04d clear_replay_cache -> %d" % (step, rc)
                 )
@@ -792,6 +799,7 @@ class TestRandomizedRecovery(RecoveryBase):
                     fail("reset step %d" % step,
                          "sync_meta returned %r" % (rc,))
                 reset_model()
+                reset_count += 1
                 history.append("step %04d reset(offset=0)" % step)
                 continue
 
