@@ -141,6 +141,7 @@ int main(void)
     if (options == NULL)
     {
         printf("Failed to create options\n");
+        
         return 1;
     }
 
